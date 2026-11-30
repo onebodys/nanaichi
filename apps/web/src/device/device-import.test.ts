@@ -44,9 +44,12 @@ const browser = () => {
 
 /** 始めて、書いて、終える。終えたセッションの ID を返す */
 const recordSession = async (tab: Backend, clock: { now: number }) => {
-  await unwrap(tab.startSession(eventId()));
+  const started = await unwrap(tab.startSession(eventId()));
+  if (started.kind !== "Session") {
+    throw new Error("開始したセッションがあるはず");
+  }
   clock.now += MINUTE;
-  await unwrap(tab.operateSession(eventId(), "End"));
+  await unwrap(tab.operateSession(eventId(), "End", started.session.id));
   clock.now += MINUTE;
   const page = await unwrap(tab.getTimeline());
   const [latest] = page.sessions;

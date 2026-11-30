@@ -89,6 +89,14 @@ const unwrap = async <T>(result: Result.ResultAsync<T, BackendError>): Promise<T
 
 const snapshotKind = async (tab: Backend) => (await unwrap(tab.getCurrentSession())).kind;
 
+/** 開始の応答のセッション。画面はこのセッションを出して操作する */
+const sessionIdOf = (snapshot: SessionSnapshot): SessionId => {
+  if (snapshot.kind !== "Session") {
+    throw new Error("セッションがあるはずがなかった");
+  }
+  return snapshot.session.id;
+};
+
 describe("この端末の記録先", () => {
   test("開始すると記録され、別のタブが書いた変更は次の呼び出しで読み直す", async () => {
     const { openTab } = browser();
@@ -115,7 +123,7 @@ describe("この端末の記録先", () => {
     const started = await unwrap(tabA.startSession(eventId()));
     await unwrap(tabA.writeJournalEntry(entryId(), "書いた", []));
     const afterEntry = await unwrap(tabB.getCurrentSession());
-    const paused = await unwrap(tabA.operateSession(eventId(), "Pause"));
+    const paused = await unwrap(tabA.operateSession(eventId(), "Pause", sessionIdOf(started)));
 
     expect(again.revision).toBe(before.revision);
     expect(started.serverTime).toEqual(before.serverTime);
@@ -167,11 +175,11 @@ describe("この端末の記録先", () => {
   test("想定内の失敗は Rejected で返し、そのとき確定した自動終了は保存する", async () => {
     const { openTab, clock, store } = browser();
     const tab = openTab();
-    await unwrap(tab.startSession(eventId()));
+    const started = await unwrap(tab.startSession(eventId()));
     const revision = JSON.stringify(store.meta);
     clock.now += DAY;
 
-    expect(await tab.operateSession(eventId(), "Pause")).toEqual(
+    expect(await tab.operateSession(eventId(), "Pause", sessionIdOf(started))).toEqual(
       failed({ kind: "Rejected", code: "NO_SESSION_IN_PROGRESS" }),
     );
     expect(JSON.stringify(store.meta)).not.toBe(revision);
@@ -253,10 +261,10 @@ describe("この端末の記録先", () => {
     const { openTab, clock } = browser();
     const tab = openTab();
     clock.now += 10 * MINUTE;
-    await unwrap(tab.startSession(eventId()));
+    const started = await unwrap(tab.startSession(eventId()));
     clock.now -= 10 * MINUTE;
 
-    const paused = await unwrap(tab.operateSession(eventId(), "Pause"));
+    const paused = await unwrap(tab.operateSession(eventId(), "Pause", sessionIdOf(started)));
     expect(paused.kind === "Session" && paused.state.kind).toBe("Focus");
     // 記録済みの開始の 1ms 後に記録する
     expect(paused.serverTime).toEqual(new Date(T0 + 10 * MINUTE + 1));
@@ -269,8 +277,8 @@ describe("この端末の記録先", () => {
     await unwrap(tab.getAdvanceMode());
     expect(persistRequests.count).toBe(0);
 
-    await unwrap(tab.startSession(eventId()));
-    await unwrap(tab.operateSession(eventId(), "Pause"));
+    const started = await unwrap(tab.startSession(eventId()));
+    await unwrap(tab.operateSession(eventId(), "Pause", sessionIdOf(started)));
     expect(persistRequests.count).toBe(1);
   });
 });

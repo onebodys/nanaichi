@@ -27,7 +27,9 @@ const started = (records: DeviceRecords, minute: number) =>
 
 const ended = (records: DeviceRecords, minute: number) =>
   changed(records, (draft) => {
-    operateSession(recordsDeps(draft))({ id: crypto.randomUUID(), kind: "End" }, at(minute));
+    const deps = recordsDeps(draft);
+    const session = deps.findOpenSession()?.id;
+    operateSession(deps)({ id: crypto.randomUUID(), kind: "End", session }, at(minute));
   });
 
 const written = (records: DeviceRecords, minute: number) =>

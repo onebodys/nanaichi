@@ -2,6 +2,7 @@
 // WebSocket の差し替えはページの中で動くので、ブラウザの型（DOM）を使う
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type App } from "e2e";
+import { currentSessionId } from "./current-session.ts";
 
 /** 開始のボタン。終了したあとは「次のセッションを開始」になる */
 const START_BUTTON = /^(次のセッションを)?開始$/;
@@ -22,8 +23,12 @@ const asOtherDevice = async (app: App, browser: Browser) => {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   return {
-    operate: (kind: string) =>
-      send("POST", "/api/session/commands", { id: crypto.randomUUID(), kind }),
+    operate: async (kind: string) =>
+      send("POST", "/api/session/commands", {
+        id: crypto.randomUUID(),
+        kind,
+        session: await currentSessionId(baseUrl, cookie),
+      }),
     start: () => send("POST", "/api/session", { id: crypto.randomUUID() }),
     write: (id: string, body: string) => send("POST", "/api/journal-entries", { id, body }),
     edit: (id: string, body: string) =>

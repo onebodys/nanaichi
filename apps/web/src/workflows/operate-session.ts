@@ -9,6 +9,7 @@ import {
 } from "../domain/session-event.ts";
 import {
   Session,
+  SessionId,
   type AppendSessionOperation,
   type FindSessionByEventId,
   type SessionSnapshot,
@@ -23,19 +24,28 @@ import { replayRecordedEvent, type EventIdConflict } from "./replay-recorded-eve
  *
  * - `id`: 操作イベントの ID（クライアントが発行する）
  * - `kind`: 一時停止・再開・中断・集中の再開始・休憩スキップ・終了のどれか
+ * - `session`: 操作するセッションの ID（画面が出しているセッション）
  */
 const OperateSessionInputSchema = v.object({
   id: SessionEventId.schema,
   kind: SessionOperationKind.schema,
+  session: SessionId.schema,
 });
 type OperateSessionInput = v.InferOutput<typeof OperateSessionInputSchema>;
 
 /** セッションの外では操作できない */
 type NoSessionInProgress = Readonly<{ kind: "NoSessionInProgress" }>;
 
+/**
+ * 操作したセッションとは別のセッションが開いている。画面の表示が古いうちに押された
+ * （ほかの端末で終了して次のセッションを始めたなど）操作を、次のセッションに当てない
+ */
+type AnotherSessionInProgress = Readonly<{ kind: "AnotherSessionInProgress" }>;
+
 export type OperateSessionError =
   | ValidationError
   | NoSessionInProgress
+  | AnotherSessionInProgress
   | OperationRejected
   | EventIdConflict;
 
@@ -52,6 +62,11 @@ const ensureSessionInProgress = (
 ): Result.Result<Session, NoSessionInProgress> =>
   open === undefined ? Result.fail({ kind: "NoSessionInProgress" }) : Result.succeed(open);
 
+const ensureOperatedSession =
+  (operated: SessionId) =>
+  (open: Session): Result.Result<Session, AnotherSessionInProgress> =>
+    open.id === operated ? Result.succeed(open) : Result.fail({ kind: "AnotherSessionInProgress" });
+
 /** 受け付けた操作を記録する。終了したなら、セッションを閉じて現在のセッションでなくする */
 const record =
   (deps: OperateSessionDeps, operation: RecordedSessionEvent<SessionOperation>) =>
@@ -67,7 +82,7 @@ const record =
  * セッションに操作を加える（一時停止・再開・中断・集中の再開始・休憩スキップ・終了）。
  *
  * 入力の検証 → 同じ操作が記録済みなら再送として扱う → 現在のセッションの読み込み
- * → その状態でできる操作かの判断 → 記録。時刻は呼び出し側が渡す。
+ * → 操作したセッションかの判断 → その状態でできる操作かの判断 → 記録。時刻は呼び出し側が渡す。
  */
 export const operateSession =
   (deps: OperateSessionDeps) =>
@@ -82,6 +97,7 @@ export const operateSession =
       };
       return Result.pipe(
         ensureSessionInProgress(loadOpenSession(deps)(now)),
+        Result.andThen(ensureOperatedSession(input.session)),
         Result.andThen((session) => Session.operate(session, operation)),
         Result.andThrough(record(deps, operation)),
         Result.map(({ session }) => Session.snapshot(session, now, deps.currentRevision())),

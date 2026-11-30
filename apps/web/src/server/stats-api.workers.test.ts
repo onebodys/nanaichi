@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { Result } from "@praha/byethrow";
 import { schemaResult } from "../domain/schema-result.ts";
 import { StatsReportJsonSchema, type StatsReport } from "../domain/stats.ts";
-import { prepareDatabase, request, resetStorage, signInAs } from "./workers-test-harness.ts";
+import {
+  prepareDatabase,
+  request,
+  resetStorage,
+  shownSessionId,
+  signInAs,
+} from "./workers-test-harness.ts";
 
 // 時計の扱いは journal-api.workers.test.ts と同じ。alarm がすぐ鳴らないよう、本当の時計より先の時刻でテストする。
 // 2100-01-01 0:00（UTC）は日本時間の 9:00
@@ -33,8 +39,11 @@ const withBody = (method: string, body: unknown): RequestInit => ({
 });
 
 const start = () => request("/api/session", withBody("POST", { id: crypto.randomUUID() }));
-const operate = (kind: string) =>
-  request("/api/session/commands", withBody("POST", { id: crypto.randomUUID(), kind }));
+const operate = async (kind: string) =>
+  request(
+    "/api/session/commands",
+    withBody("POST", { id: crypto.randomUUID(), kind, session: await shownSessionId(headers) }),
+  );
 const write = (body: string, tags: ReadonlyArray<string> = []) =>
   request("/api/journal-entries", withBody("POST", { id: crypto.randomUUID(), body, tags }));
 const remove = (id: string) => request(`/api/journal-entries/${id}`, { method: "DELETE", headers });

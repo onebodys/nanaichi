@@ -21,10 +21,12 @@ private struct Operator {
         try run(now) { try startSession(records, id: id, now: now, newSessionId: sessionId()) }
     }
 
-    func operate(_ now: Instant, _ kind: SessionOperationKind, id: SessionEventId = eventId()) throws
+    /// `session` を省くと、いま開いているセッションを操作する（画面が今の様子を出しているとき）
+    func operate(_ now: Instant, _ kind: SessionOperationKind, session: SessionId? = nil) throws
         -> Result<SessionSnapshot, OperateSessionError>
     {
-        try run(now) { try operateSession(records, id: id, kind: kind, now: now) }
+        let session = try session ?? records.findOpenSession()?.id ?? sessionId()
+        return try run(now) { try operateSession(records, id: eventId(), kind: kind, session: session, now: now) }
     }
 
     func current(_ now: Instant) throws -> SessionSnapshot {
@@ -138,6 +140,22 @@ struct SessionContractTests {
             let resent = try inSession(store.start(at(2), id: startId).get())
             #expect(resent.session.id == first.session.id)
             #expect(resent.session.events.operations.isEmpty)
+        }
+    }
+
+    @Test("確かめたセッションが終わって次のセッションが始まっていると、確かめたセッションへの操作は断られ、次のセッションには当たらない")
+    func operationForCheckedSessionMissesNextSession() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let shown = try inSession(store.start(at(0)).get()).session.id
+            _ = try store.operate(at(1), .end, session: shown).get()
+            let next = try store.start(at(2)).get()
+
+            #expect(try failed(store.operate(at(3), .end, session: shown)) == .anotherSessionInProgress)
+            let current = try store.current(at(4))
+            #expect(current.revision == next.revision)
+            #expect(try inSession(current).session == inSession(next).session)
+            #expect(try inSession(current).state.kind == .focus)
         }
     }
 

@@ -81,10 +81,12 @@ struct DeviceBackendTests {
         let database = TemporaryDatabase()
         let clock = TestClock()
         let backend = database.backend(clock)
-        _ = try await backend.startSession(id: eventId()).get()
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
         clock.advance(day)
 
-        #expect(await backend.operateSession(id: eventId(), kind: .pause) == .failure(.rejected(.noSessionInProgress)))
+        #expect(
+            await backend.operateSession(id: eventId(), kind: .pause, session: session.id)
+                == .failure(.rejected(.noSessionInProgress)))
         let endedBy = try await database.connection().read { try String.fetchOne($0, sql: "SELECT ended_by FROM sessions") }
         #expect(endedBy == "AutoEnd")
     }
@@ -171,10 +173,10 @@ struct DeviceBackendTests {
         let clock = TestClock()
         let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
         clock.advance(10 * minute)
-        _ = try await backend.startSession(id: eventId()).get()
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
         clock.advance(-10 * minute)
 
-        let paused = try await backend.operateSession(id: eventId(), kind: .pause).get()
+        let paused = try await backend.operateSession(id: eventId(), kind: .pause, session: session.id).get()
         guard case .session(let serverTime, _, _, let state) = paused else {
             Issue.record("一時停止したのにセッションがない")
             return
@@ -187,10 +189,10 @@ struct DeviceBackendTests {
     func clockStandsStill() async throws {
         let clock = TestClock()
         let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
-        _ = try await backend.startSession(id: eventId()).get()
-        _ = try await backend.operateSession(id: eventId(), kind: .pause).get()
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
+        _ = try await backend.operateSession(id: eventId(), kind: .pause, session: session.id).get()
 
-        let resumed = try await backend.operateSession(id: eventId(), kind: .resume).get()
+        let resumed = try await backend.operateSession(id: eventId(), kind: .resume, session: session.id).get()
         guard case .session(let serverTime, _, _, _) = resumed else {
             Issue.record("再開したのにセッションがない")
             return

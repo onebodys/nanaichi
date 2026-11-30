@@ -1,4 +1,9 @@
-import { applyD1Migrations, createExecutionContext, reset } from "cloudflare:test";
+import {
+  applyD1Migrations,
+  createExecutionContext,
+  reset,
+  runInDurableObject,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import * as v from "valibot";
 import { vi } from "vite-plus/test";
@@ -119,6 +124,19 @@ export const shownSessionId = async (headers: HeadersInit): Promise<string> => {
   );
   return snapshot.kind === "Session" ? snapshot.session.id : crypto.randomUUID();
 };
+
+/**
+ * ユーザー `userId` のいま開いているセッションの ID を、UserDO の記録から直接読む。`shownSessionId` と違い要求を送らないので、
+ * 要求ごとに UserDO を1回通る前提のトレースで使う。開いているセッションがなければ、どのセッションでもない ID
+ */
+export const openSessionId = (userId: string): Promise<string> =>
+  runInDurableObject(
+    env.USER_DO.getByName(userId),
+    (_, state) =>
+      state.storage.sql
+        .exec<{ id: string }>("SELECT id FROM sessions WHERE ended_at IS NULL")
+        .toArray()[0]?.id ?? crypto.randomUUID(),
+  );
 
 /**
  * `headers` で数えられるレート制限を使い切る。通った回数と、弾かれた応答を返す。

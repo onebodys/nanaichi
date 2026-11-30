@@ -63,10 +63,10 @@ public actor AccountBackend: Backend, TaskBackend {
         await snapshot(.send(.post, "session", json: StartBody(id: id)))
     }
 
-    public func operateSession(id: SessionEventId, kind: SessionOperationKind) async
+    public func operateSession(id: SessionEventId, kind: SessionOperationKind, session: SessionId) async
         -> Result<SessionSnapshot, BackendError>
     {
-        await snapshot(.send(.post, "session", "commands", json: OperateBody(id: id, kind: kind)))
+        await snapshot(.send(.post, "session", "commands", json: OperateBody(id: id, kind: kind, session: session)))
     }
 
     public func writeJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
@@ -256,6 +256,7 @@ private struct StartBody: Encodable {
 private struct OperateBody: Encodable {
     let id: SessionEventId
     let kind: SessionOperationKind
+    let session: SessionId
 }
 
 private struct WriteEntryBody: Encodable {

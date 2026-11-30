@@ -192,9 +192,11 @@ final class TimerModel {
         send { [backend] in await backend.startSession(id: id) }
     }
 
+    /// 画面に出しているセッションに操作を加える。セッション中でなければ、操作のボタンもメニューも押せない
     func operate(_ kind: SessionOperationKind) {
+        guard case .inSession(let session, _, _) = view else { return }
         let id = newEventId()
-        send { [backend] in await backend.operateSession(id: id, kind: kind) }
+        send { [backend] in await backend.operateSession(id: id, kind: kind, session: session.id) }
     }
 
     /// その操作をいまできるか。メニューの項目を押せるかに使う
