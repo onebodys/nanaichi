@@ -172,6 +172,28 @@ describe("この端末の記録先", () => {
     expect(inB.messages).toEqual([]);
   });
 
+  test("別のタブで次のセッションを始めたあと、前のセッションを出したままのタブで操作すると、断って次のセッションを変えず、同期メッセージも届かない", async () => {
+    const { openTab, clock } = browser();
+    const tabA = openTab();
+    const tabB = openTab();
+    const shown = sessionIdOf(await unwrap(tabA.startSession(eventId())));
+    clock.now += MINUTE;
+    await unwrap(tabB.operateSession(eventId(), "End", shown));
+    const next = await unwrap(tabB.startSession(eventId()));
+    const inA = received(tabA);
+    const inB = received(tabB);
+    clock.now += MINUTE;
+
+    expect(await tabA.operateSession(eventId(), "End", shown)).toEqual(
+      failed({ kind: "Rejected", code: "ANOTHER_SESSION_IN_PROGRESS" }),
+    );
+    const current = await unwrap(tabB.getCurrentSession());
+    expect(current.revision).toBe(next.revision);
+    expect(sessionIdOf(current)).toBe(sessionIdOf(next));
+    expect(inA.messages).toEqual([]);
+    expect(inB.messages).toEqual([]);
+  });
+
   test("想定内の失敗は Rejected で返し、そのとき確定した自動終了は保存する", async () => {
     const { openTab, clock, store } = browser();
     const tab = openTab();

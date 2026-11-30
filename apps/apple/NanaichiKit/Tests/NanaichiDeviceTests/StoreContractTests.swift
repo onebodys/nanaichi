@@ -159,6 +159,23 @@ struct SessionContractTests {
         }
     }
 
+    @Test("終了の答えが返らずに同じ終了を送り直すと、閉じたセッションの終了の様子が返り、記録は変わらない")
+    func resentEndReturnsEndedSession() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let shown = try inSession(store.start(at(0)).get()).session.id
+            let endId = eventId()
+            let ended = try store.operate(at(1), .end, session: shown, id: endId).get()
+
+            let resent = try store.operate(at(2), .end, session: shown, id: endId).get()
+
+            #expect(resent.revision == ended.revision)
+            #expect(try inSession(resent).session == inSession(ended).session)
+            #expect(try inSession(resent).state == inSession(ended).state)
+            #expect(try isNoSession(store.current(at(3))))
+        }
+    }
+
     @Test("終了の答えが返らないうちに次のセッションが始まり、同じ終了を送り直すと、終えたセッションの様子は返さずに断り、次のセッションには当たらない")
     func resentEndAfterNextSessionStarted() throws {
         try freshStore { records in

@@ -76,6 +76,30 @@ struct DeviceBackendTests {
         #expect(await after.next() == nil)
     }
 
+    @Test("前のセッションを出したまま操作すると、次のセッションが開いていれば断り、次のセッションを変えず、何も知らせない")
+    func operationForAnotherSession() async throws {
+        let clock = TestClock()
+        let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
+        let (shown, _) = try inSession(try await backend.startSession(id: eventId()).get())
+        clock.advance(minute)
+        _ = try await backend.operateSession(id: eventId(), kind: .end, session: shown.id).get()
+        let next = try await backend.startSession(id: eventId()).get()
+        let (nextSession, _) = try inSession(next)
+        var events = await backend.subscribe().makeAsyncIterator()
+        #expect(await events.next() == .connected)
+        clock.advance(minute)
+
+        #expect(
+            await backend.operateSession(id: eventId(), kind: .end, session: shown.id)
+                == .failure(.rejected(.anotherSessionInProgress)))
+
+        let current = try await backend.getCurrentSession().get()
+        #expect(current.revision == next.revision)
+        #expect(try inSession(current).session == nextSession)
+        let paused = try await backend.operateSession(id: eventId(), kind: .pause, session: nextSession.id).get()
+        #expect(await events.next() == .message(.sessionChanged(paused)))
+    }
+
     @Test("想定内の失敗は Rejected で返し、そのとき確定した自動終了は保存する")
     func rejectedKeepsAutoEnd() async throws {
         let database = TemporaryDatabase()

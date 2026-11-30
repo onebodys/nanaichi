@@ -188,6 +188,22 @@ export const storeContract = (freshStore: FreshStore): void => {
       });
     });
 
+    test("終了の答えが返らずに同じ終了を送り直すと、閉じたセッションの終了の様子が返り、記録は変わらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const shown = inSession(succeeded(store.start(at(0)))).session.id;
+        const endId = uuid();
+        const ended = inSession(succeeded(store.operate(at(1), "End", shown, endId)));
+
+        const resent = inSession(succeeded(store.operate(at(2), "End", shown, endId)));
+
+        expect(resent.revision).toBe(ended.revision);
+        expect(resent.session).toEqual(ended.session);
+        expect(resent.state).toEqual(ended.state);
+        expect(store.current(at(3)).kind).toBe("NoSession");
+      });
+    });
+
     test("終了の答えが返らないうちに次のセッションが始まり、同じ終了を送り直すと、終えたセッションの様子は返さずに断り、次のセッションには当たらない", async () => {
       await freshStore((deps) => {
         const store = operator(deps);
