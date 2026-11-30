@@ -2,7 +2,7 @@
 // WebSocket の差し替えはページの中で動くので、ブラウザの型（DOM）を使う
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type App } from "e2e";
-import { currentSessionId } from "./current-session.ts";
+import { currentSessionId, endLeftoverSession } from "./current-session.ts";
 
 /** 開始のボタン。終了したあとは「次のセッションを開始」になる */
 const START_BUTTON = /^(次のセッションを)?開始$/;
@@ -29,6 +29,8 @@ const asOtherDevice = async (app: App, browser: Browser) => {
         kind,
         session: await currentSessionId(baseUrl, cookie),
       }),
+    /** 前の実行のセッションが残っていれば終了しておく（docs/E2E.md） */
+    endLeftover: () => endLeftoverSession(baseUrl, cookie),
     start: () => send("POST", "/api/session", { id: crypto.randomUUID() }),
     write: (id: string, body: string) => send("POST", "/api/journal-entries", { id, body }),
     edit: (id: string, body: string) =>
@@ -114,8 +116,7 @@ describe("複数の端末の同期", { serial: true, session: "syncWatcher" }, (
     screen,
   }) => {
     const pc = await asOtherDevice(app, browser);
-    // 前の実行のセッションが残っていれば終了しておく（docs/E2E.md）
-    await pc.operate("End");
+    await pc.endLeftover();
     await app.open("/");
     await expect(screen.getByRole("button", { name: START_BUTTON })).toBeVisible();
 
@@ -136,7 +137,7 @@ describe("複数の端末の同期", { serial: true, session: "syncWatcher" }, (
     screen,
   }) => {
     const pc = await asOtherDevice(app, browser);
-    await pc.operate("End");
+    await pc.endLeftover();
     await app.open("/");
     await expect(screen.getByRole("button", { name: START_BUTTON })).toBeVisible();
     await pc.start();
@@ -164,7 +165,7 @@ describe("複数の端末の同期", { serial: true, session: "syncWatcher" }, (
     screen,
   }) => {
     const pc = await asOtherDevice(app, browser);
-    await pc.operate("End");
+    await pc.endLeftover();
     await browser.addInitScript(installDisconnectableSocket);
     await app.open("/");
     await expect(screen.getByRole("button", { name: START_BUTTON })).toBeVisible();
@@ -195,7 +196,7 @@ describe("複数の端末の同期", { serial: true, session: "syncWatcher" }, (
     screen,
   }) => {
     const pc = await asOtherDevice(app, browser);
-    await pc.operate("End");
+    await pc.endLeftover();
     await browser.addInitScript(installDisconnectableSocket);
     await app.open("/");
     await expect(screen.getByRole("button", { name: START_BUTTON })).toBeVisible();
@@ -221,7 +222,7 @@ describe("複数の端末の同期", { serial: true, session: "syncWatcher" }, (
     screen,
   }) => {
     const pc = await asOtherDevice(app, browser);
-    await pc.operate("End");
+    await pc.endLeftover();
     await browser.addInitScript(installDisconnectableSocket);
     await app.open("/");
     await expect(screen.getByRole("button", { name: START_BUTTON })).toBeVisible();
