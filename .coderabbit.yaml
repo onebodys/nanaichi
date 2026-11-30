@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# レビューは `@coderabbitai review` とコメントで頼んだときだけ走らせる。
+# ここに書かない設定は Web 画面の設定（Organization の既定値など）を引き継ぐ。
+inheritance: true
+reviews:
+  auto_review:
+    enabled: false
+    auto_incremental_review: false
