@@ -323,6 +323,28 @@ func operationMissesSessionStartedWhileForwarding() async throws {
     #expect(state.kind == .focus)
 }
 
+@Test("終了の答えが Watch に返らないうちにほかの端末で次のセッションが始まり、Watch が同じ ID で頼み直すと、終えたセッションの様子は返さずに表示が古いと断る")
+func resentEndAfterNextSessionStartedIsRefused() async throws {
+    let clock = TestClock()
+    let backend = phoneBackend(clock)
+    let shown = sessionOf(await replyTo(.start(id: eventId(), recordStore: store.store), using: backend, recordStore: store))
+    let end = operate(.end, shown)
+    clock.advance(minutes: 1)
+    _ = await replyTo(end, using: backend, recordStore: store)
+    clock.advance(minutes: 1)
+    let next = try await backend.startSession(id: eventId()).get()
+    clock.advance(minutes: 1)
+
+    #expect(await replyTo(end, using: backend, recordStore: store) == .refused(message: watchOutdatedMessage))
+    let current = try await backend.getCurrentSession().get()
+    #expect(current.revision == next.revision)
+    guard case .session(_, _, let nextSession, _) = next, case .session(_, _, let currentSession, _) = current else {
+        Issue.record("次のセッションが開いていない")
+        return
+    }
+    #expect(currentSession == nextSession)
+}
+
 @Test("Watch が前の記録先を出したまま開始・操作すると、iPhone のいまの記録先は変えず、表示が古いと断る")
 func requestForPreviousRecordStoreIsRefused() async throws {
     let backend = phoneBackend(TestClock())

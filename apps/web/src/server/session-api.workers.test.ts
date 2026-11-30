@@ -363,12 +363,13 @@ describe("終了", () => {
 
   test("終了の再送には、閉じたセッションの終了の状態を返す", async () => {
     await start();
+    const shown = await shownSessionId(headers);
     const id = crypto.randomUUID();
     passTo(minutes(9));
-    await operate("End", id);
+    await operate("End", id, shown);
     passTo(minutes(10));
 
-    const retried = await operate("End", id);
+    const retried = await operate("End", id, shown);
 
     expect(retried.status).toBe(200);
     expect(await retried.json()).toMatchObject({
@@ -451,12 +452,17 @@ describe("自動終了", () => {
 
   test("自動終了したセッションに操作すると、セッションの外として 409 を返す", async () => {
     await start();
+    const shown = await shownSessionId(headers);
     passTo(minutes(2 * ROUND_MINUTES));
 
-    const res = await operate("Pause");
+    const res = await operate("Pause", crypto.randomUUID(), shown);
 
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "NO_SESSION_IN_PROGRESS" });
+    const ended = await runInDurableObject(userDO(), (_, state) =>
+      state.storage.sql.exec("SELECT ended_by FROM sessions").toArray(),
+    );
+    expect(ended).toEqual([{ ended_by: "AutoEnd" }]);
   });
 });
 

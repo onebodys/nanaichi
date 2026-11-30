@@ -199,7 +199,9 @@ export const storeContract = (freshStore: FreshStore): void => {
         expect(failed(store.operate(at(3), "End", shown, endId))).toEqual({
           kind: "AnotherSessionInProgress",
         });
-        expect(store.current(at(4))).toEqual({ ...next, serverTime: at(4) });
+        const current = inSession(store.current(at(4)));
+        expect(current.revision).toBe(next.revision);
+        expect(current.session).toEqual(next.session);
       });
     });
 
@@ -216,7 +218,9 @@ export const storeContract = (freshStore: FreshStore): void => {
           kind: "EventIdConflict",
           eventId: pauseId,
         });
-        expect(store.current(at(5))).toEqual({ ...next, serverTime: at(5) });
+        const current = inSession(store.current(at(5)));
+        expect(current.revision).toBe(next.revision);
+        expect(current.session).toEqual(next.session);
       });
     });
 
