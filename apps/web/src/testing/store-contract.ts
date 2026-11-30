@@ -81,8 +81,12 @@ const operator = (deps: RecordsDeps) => {
         startSession(deps)({ id }, now, v.parse(SessionId.schema, crypto.randomUUID())),
       ),
     /** `session` を省くと、いま開いているセッションを操作する（画面が今の様子を出しているとき） */
-    operate: (now: Date, kind: SessionOperation["kind"], session: string = shownSession(deps)) =>
-      run(now, () => operateSession(deps)({ id: uuid(), kind, session }, now)),
+    operate: (
+      now: Date,
+      kind: SessionOperation["kind"],
+      session: string = shownSession(deps),
+      id: string = uuid(),
+    ) => run(now, () => operateSession(deps)({ id, kind, session }, now)),
     current: (now: Date) => run(now, () => getCurrentSession(deps)(now)),
     write: (
       now: Date,
@@ -181,6 +185,52 @@ export const storeContract = (freshStore: FreshStore): void => {
         expect(current.revision).toBe(next.revision);
         expect(current.session).toEqual(next.session);
         expect(current.state.kind).toBe("Focus");
+      });
+    });
+
+    test("終了の答えが返らないうちに次のセッションが始まり、同じ終了を送り直すと、終えたセッションの様子は返さずに断り、次のセッションには当たらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const shown = inSession(succeeded(store.start(at(0)))).session.id;
+        const endId = uuid();
+        succeeded(store.operate(at(1), "End", shown, endId));
+        const next = inSession(succeeded(store.start(at(2))));
+
+        expect(failed(store.operate(at(3), "End", shown, endId))).toEqual({
+          kind: "AnotherSessionInProgress",
+        });
+        expect(store.current(at(4))).toEqual({ ...next, serverTime: at(4) });
+      });
+    });
+
+    test("記録済みの操作と同じ ID で別のセッションへの操作が届くと、ID の衝突として断る", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const pauseId = uuid();
+        succeeded(store.start(at(0)));
+        succeeded(store.operate(at(1), "Pause", undefined, pauseId));
+        succeeded(store.operate(at(2), "End"));
+        const next = inSession(succeeded(store.start(at(3))));
+
+        expect(failed(store.operate(at(4), "Pause", next.session.id, pauseId))).toEqual({
+          kind: "EventIdConflict",
+          eventId: pauseId,
+        });
+        expect(store.current(at(5))).toEqual({ ...next, serverTime: at(5) });
+      });
+    });
+
+    test("確かめたセッションのあとに始まったセッションも自動終了していれば、確かめたセッションへの操作はセッションの外として断る", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const shown = inSession(succeeded(store.start(at(0)))).session.id;
+        succeeded(store.operate(at(1), "End", shown));
+        succeeded(store.start(at(2)));
+
+        expect(failed(store.operate(at(61), "Pause", shown))).toEqual({
+          kind: "NoSessionInProgress",
+        });
+        expect(store.current(at(62)).kind).toBe("NoSession");
       });
     });
 
