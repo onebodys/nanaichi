@@ -5,7 +5,13 @@ import { Result } from "@praha/byethrow";
 import { ApiErrorBodyJsonSchema } from "../domain/api-error.ts";
 import { schemaResult } from "../domain/schema-result.ts";
 import { SessionSnapshotJsonSchema } from "../domain/session.ts";
-import { prepareDatabase, request, resetStorage, signInAs } from "./workers-test-harness.ts";
+import {
+  prepareDatabase,
+  request,
+  resetStorage,
+  shownSessionId,
+  signInAs,
+} from "./workers-test-harness.ts";
 
 // テストの時計は `vi.setSystemTime` で進めるが、alarm の発火はランタイムの本当の時計で決まる。
 // 過去の時刻に張った alarm はすぐ鳴ってしまうので、本当の時計より先の時刻でテストする。
@@ -40,8 +46,16 @@ const json = (body: unknown): RequestInit => ({
 
 const getCurrent = () => request("/api/session/current", { headers });
 const start = (id: string = crypto.randomUUID()) => request("/api/session", json({ id }));
-const operate = (kind: string, id: string = crypto.randomUUID()) =>
-  request("/api/session/commands", json({ id, kind }));
+/** `session` を省くと、いまのセッションを操作する（画面が今の様子を出しているとき） */
+const operate = async (
+  kind: string,
+  id: string = crypto.randomUUID(),
+  session?: string,
+): Promise<Response> =>
+  request(
+    "/api/session/commands",
+    json({ id, kind, session: session ?? (await shownSessionId(headers)) }),
+  );
 
 const userDO = () => env.USER_DO.getByName(userId);
 
@@ -287,6 +301,34 @@ describe("操作", () => {
     expect(await res.json()).toEqual({ error: "INVALID_REQUEST", paths: ["kind"] });
   });
 
+  test("確かめたあとに次のセッションが始まると、確かめたセッションへの操作は 409 を返し、次のセッションには当たらない", async () => {
+    await start();
+    const shown = await shownSessionId(headers);
+    passTo(minutes(1));
+    await operate("End");
+    passTo(minutes(2));
+    await start();
+    const next = await (await getCurrent()).json();
+
+    const res = await operate("End", crypto.randomUUID(), shown);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "ANOTHER_SESSION_IN_PROGRESS" });
+    expect(await (await getCurrent()).json()).toEqual(next);
+  });
+
+  test("操作するセッションを添えなければ 400 を返す", async () => {
+    await start();
+
+    const res = await request(
+      "/api/session/commands",
+      json({ id: crypto.randomUUID(), kind: "Pause" }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "INVALID_REQUEST", paths: ["session"] });
+  });
+
   test("セッションの外で操作すると 409 を返す", async () => {
     const res = await operate("Pause");
 
@@ -511,6 +553,14 @@ describe("応答はクライアントが検証するスキーマ（domain/）に
     ["未ログイン", () => request("/api/session/current"), "UNAUTHENTICATED"],
     ["入力が不正", () => start("not-a-uuid"), "INVALID_REQUEST"],
     ["セッションの外での操作", () => operate("Pause"), "NO_SESSION_IN_PROGRESS"],
+    [
+      "別のセッションへの操作",
+      async () => {
+        await start();
+        return operate("Pause", crypto.randomUUID(), crypto.randomUUID());
+      },
+      "ANOTHER_SESSION_IN_PROGRESS",
+    ],
   ] as const)("%sのエラーの応答は、エラーの本文のスキーマに合う", async (_, send, code) => {
     const parsed = parseErrorBody(await (await send()).json());
 

@@ -65,6 +65,9 @@ const mode = (
   BreakToFocus: "Auto",
 });
 
+/** 画面が出しているセッション。セッションがなければ、どのセッションでもない ID */
+const shownSession = (deps: RecordsDeps): string => deps.findOpenSession()?.id ?? uuid();
+
 /** UserDO と同じ呼び方でワークフローを動かす（入力は HTTP の本文と同じ形） */
 const operator = (deps: RecordsDeps) => {
   const run = <T>(now: Date, work: () => T): T => {
@@ -77,8 +80,9 @@ const operator = (deps: RecordsDeps) => {
       run(now, () =>
         startSession(deps)({ id }, now, v.parse(SessionId.schema, crypto.randomUUID())),
       ),
-    operate: (now: Date, kind: SessionOperation["kind"], id: string = uuid()) =>
-      run(now, () => operateSession(deps)({ id, kind }, now)),
+    /** `session` を省くと、いま開いているセッションを操作する（画面が今の様子を出しているとき） */
+    operate: (now: Date, kind: SessionOperation["kind"], session: string = shownSession(deps)) =>
+      run(now, () => operateSession(deps)({ id: uuid(), kind, session }, now)),
     current: (now: Date) => run(now, () => getCurrentSession(deps)(now)),
     write: (
       now: Date,
@@ -160,6 +164,23 @@ export const storeContract = (freshStore: FreshStore): void => {
         const resent = inSession(succeeded(store.start(at(2), startId)));
         expect(resent.session.id).toBe(first.session.id);
         expect(resent.session.events).toHaveLength(1);
+      });
+    });
+
+    test("確かめたセッションが終わって次のセッションが始まっていると、確かめたセッションへの操作は断られ、次のセッションには当たらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const shown = inSession(succeeded(store.start(at(0)))).session.id;
+        succeeded(store.operate(at(1), "End", shown));
+        const next = inSession(succeeded(store.start(at(2))));
+
+        expect(failed(store.operate(at(3), "End", shown))).toEqual({
+          kind: "AnotherSessionInProgress",
+        });
+        const current = inSession(store.current(at(4)));
+        expect(current.revision).toBe(next.revision);
+        expect(current.session).toEqual(next.session);
+        expect(current.state.kind).toBe("Focus");
       });
     });
 

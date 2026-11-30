@@ -1,6 +1,8 @@
 import { applyD1Migrations, createExecutionContext, reset } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import * as v from "valibot";
 import { vi } from "vite-plus/test";
+import { SessionSnapshotJsonSchema } from "../domain/session.ts";
 import { app } from "./app.ts";
 import { createTestAuth } from "./test-auth.ts";
 
@@ -105,6 +107,18 @@ export const request = (path: string, init?: RequestInit, origin = ORIGIN): Prom
   Promise.resolve(
     app.fetch(new Request(`${origin}${path}`, init), testEnv, createExecutionContext()),
   );
+
+/**
+ * 画面が出しているセッションの ID。操作の本文の `session` に添える。画面と同じく、いまのセッションを読んで決める。
+ * セッションがなければ、どのセッションでもない ID
+ */
+export const shownSessionId = async (headers: HeadersInit): Promise<string> => {
+  const snapshot = v.parse(
+    SessionSnapshotJsonSchema,
+    await (await request("/api/session/current", { headers })).json(),
+  );
+  return snapshot.kind === "Session" ? snapshot.session.id : crypto.randomUUID();
+};
 
 /**
  * `headers` で数えられるレート制限を使い切る。通った回数と、弾かれた応答を返す。
