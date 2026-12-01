@@ -44,11 +44,14 @@ export const installPageClock = () => {
     return response;
   };
 
-  // 開いている同期の WebSocket を数える
+  // 開いている同期の WebSocket（`/api/ws`）を数える。開発サーバーの HMR の接続は数えない
   let openSockets = 0;
   class CountingWebSocket extends WebSocket {
     constructor(...args: ConstructorParameters<typeof WebSocket>) {
       super(...args);
+      if (new URL(this.url).pathname !== "/api/ws") {
+        return;
+      }
       let opened = false;
       this.addEventListener("open", () => {
         opened = true;

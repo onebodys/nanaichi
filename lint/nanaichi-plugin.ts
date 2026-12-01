@@ -235,12 +235,26 @@ const timers = ["setTimeout", "setInterval"];
 /** `setTimeout` を Promise にしたもの（`await setTimeout(50)`）を持つモジュール */
 const promisedTimers = new Set(["timers/promises", "node:timers/promises"]);
 
+/** グローバルと同じ `setTimeout` / `setInterval` を import で取り出せるモジュール */
+const callbackTimers = new Set(["timers", "node:timers"]);
+
+/** 式がグローバルを指すオブジェクト（`globalThis`・`self`・`window`）か */
+const isGlobalObject = (expression: ESTree.Node, sourceCode: SourceCode): boolean => {
+  const node = unwrap(expression);
+  return (
+    node.type === "Identifier" &&
+    globalObjects.has(node.name) &&
+    isUndeclared(node, node.name, sourceCode)
+  );
+};
+
 const fixedWaitMessage = (what: string) =>
   `テストは固定の時間を待たない。${what} を使わず、届いたこと・終わったことを待つか、時計を持たない偽物に替える（AGENTS.md §1）。どうしても要る行は、その行で抑制して理由を書く`;
 
 /**
  * テストで固定の時間を待たない（Issue #132）。負荷の高いマシンでは待ち時間を超えて落ち、待ち時間を延ばしても直らない。
- * 見るのは、グローバルの `setTimeout` / `setInterval`（呼び出しも参照も）、`timers/promises` の import、
+ * 見るのは、グローバルの `setTimeout` / `setInterval`（呼び出しも参照も、分割代入で取り出すのも）、
+ * `timers` から import した `setTimeout` / `setInterval`、`timers/promises` の import、
  * Workers の `scheduler.wait`、Playwright などの `waitForTimeout`。テストのファイルに効かせるかは vite.config.ts で決める
  */
 const noFixedWait = defineRule({
@@ -253,10 +267,40 @@ const noFixedWait = defineRule({
   },
   create: (context) => {
     const { sourceCode } = context;
-    const reportSource = (node: ESTree.Node, source: ESTree.Node) => {
+    /** `timers/promises` の import と、`timers` の動的 import（取り出す名前が見えない） */
+    const reportSource = (node: ESTree.Node, source: ESTree.Node, dynamic: boolean) => {
       if (source.type !== "Literal" || typeof source.value !== "string") return;
-      if (!promisedTimers.has(source.value)) return;
+      if (!promisedTimers.has(source.value) && !(dynamic && callbackTimers.has(source.value))) {
+        return;
+      }
       context.report({ node, message: fixedWaitMessage(source.value) });
+    };
+    /** `import { setTimeout as sleep } from "node:timers"` や `import * as timers from "node:timers"` */
+    const reportTimerImports = (node: ESTree.ImportDeclaration) => {
+      const source = node.source.value;
+      if (typeof source !== "string" || !callbackTimers.has(source)) return;
+      for (const specifier of node.specifiers) {
+        if (specifier.type !== "ImportSpecifier") {
+          context.report({ node: specifier, message: fixedWaitMessage(source) });
+          continue;
+        }
+        const name = keyName(specifier.imported, false);
+        if (name !== undefined && timers.includes(name)) {
+          context.report({ node: specifier, message: fixedWaitMessage(name) });
+        }
+      }
+    };
+    /** `const { setTimeout: sleep } = globalThis` のような分割代入で、グローバルから取り出すタイマー */
+    const reportDestructured = (pattern: ESTree.Node, value: ESTree.Node | null | undefined) => {
+      if (pattern.type !== "ObjectPattern" || value == null) return;
+      if (!isGlobalObject(value, sourceCode)) return;
+      for (const property of pattern.properties) {
+        if (property.type !== "Property") continue;
+        const name = keyName(property.key, property.computed);
+        if (name !== undefined && timers.includes(name)) {
+          context.report({ node: property, message: fixedWaitMessage(name) });
+        }
+      }
     };
     return {
       // 呼び出しだけでなく、`promisify(setTimeout)` のような参照も止める。宣言されていない名前の参照は
@@ -292,8 +336,14 @@ const noFixedWait = defineRule({
           context.report({ node, message: fixedWaitMessage(timer) });
         }
       },
-      ImportDeclaration: (node) => reportSource(node, node.source),
-      ImportExpression: (node) => reportSource(node, node.source),
+      VariableDeclarator: (node) => reportDestructured(node.id, node.init),
+      AssignmentExpression: (node) => reportDestructured(node.left, node.right),
+      AssignmentPattern: (node) => reportDestructured(node.left, node.right),
+      ImportDeclaration: (node) => {
+        reportSource(node, node.source, false);
+        reportTimerImports(node);
+      },
+      ImportExpression: (node) => reportSource(node, node.source, true),
     };
   },
 });

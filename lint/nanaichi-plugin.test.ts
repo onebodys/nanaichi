@@ -241,6 +241,10 @@ tester.run("no-fixed-wait", rule("no-fixed-wait"), {
     // 型の位置は待たない
     "let timer: ReturnType<typeof setTimeout> | undefined;",
     'import { setTimeout } from "./fake-timers.ts";',
+    'import { setImmediate } from "node:timers";',
+    // 引数で受け取った時計から取り出すのはよい
+    "const wait = (clock: { setTimeout: () => void }) => { const { setTimeout } = clock; };",
+    "const { setTimeout } = clock;",
   ],
   invalid: [
     reported(
@@ -266,6 +270,20 @@ tester.run("no-fixed-wait", rule("no-fixed-wait"), {
     reported(
       'const { setTimeout } = await import("node:timers/promises");',
       fixedWait("node:timers/promises"),
+    ),
+    // node:timers から取り出す
+    reported('import { setTimeout } from "node:timers";', fixedWait("setTimeout")),
+    reported('import { setInterval as poll } from "timers";', fixedWait("setInterval")),
+    reported('import * as timers from "node:timers";', fixedWait("node:timers")),
+    reported('import timers from "timers";', fixedWait("timers")),
+    reported('const timers = await import("node:timers");', fixedWait("node:timers")),
+    // 分割代入でグローバルから取り出す
+    reported("const { setTimeout: sleep } = globalThis;", fixedWait("setTimeout")),
+    reported("const { setInterval } = window;", fixedWait("setInterval")),
+    reported("let sleep; ({ setTimeout: sleep } = self);", fixedWait("setTimeout")),
+    reported(
+      "const wait = ({ setTimeout: sleep } = globalThis) => sleep;",
+      fixedWait("setTimeout"),
     ),
     reported("await scheduler.wait(50);", fixedWait("scheduler.wait")),
     reported("await page.waitForTimeout(500);", fixedWait("waitForTimeout")),
