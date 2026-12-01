@@ -6,6 +6,7 @@ import {
   prepareDatabase,
   request,
   resetStorage,
+  shownSessionId,
   signInAs,
 } from "./workers-test-harness.ts";
 
@@ -43,7 +44,12 @@ const recorder = (cookie: string) => {
     });
   return {
     start: () => post("/api/session", { id: crypto.randomUUID() }),
-    end: () => post("/api/session/commands", { id: crypto.randomUUID(), kind: "End" }),
+    end: async () =>
+      post("/api/session/commands", {
+        id: crypto.randomUUID(),
+        kind: "End",
+        session: await shownSessionId({ cookie }),
+      }),
     write: async (body: string, tags: ReadonlyArray<string> = []) => {
       const id = crypto.randomUUID();
       expect((await post("/api/journal-entries", { id, body, tags })).status).toBe(200);

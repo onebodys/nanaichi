@@ -1,7 +1,13 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { prepareDatabase, request, resetStorage, signInAs } from "./workers-test-harness.ts";
+import {
+  openSessionId,
+  prepareDatabase,
+  request,
+  resetStorage,
+  signInAs,
+} from "./workers-test-harness.ts";
 
 /**
  * UserDO の自動終了の振る舞いをトレースとして書き出す（Issue #35）。
@@ -66,7 +72,12 @@ const requests = {
   start: { op: "Start", send: () => post("/api/session", { id: crypto.randomUUID() }) },
   pause: {
     op: "Activity",
-    send: () => post("/api/session/commands", { id: crypto.randomUUID(), kind: "Pause" }),
+    send: async () =>
+      post("/api/session/commands", {
+        id: crypto.randomUUID(),
+        kind: "Pause",
+        session: await openSessionId(userId),
+      }),
   },
   journal: {
     op: "Activity",
@@ -74,7 +85,12 @@ const requests = {
   },
   end: {
     op: "End",
-    send: () => post("/api/session/commands", { id: crypto.randomUUID(), kind: "End" }),
+    send: async () =>
+      post("/api/session/commands", {
+        id: crypto.randomUUID(),
+        kind: "End",
+        session: await openSessionId(userId),
+      }),
   },
   read: { op: "Read", send: () => request("/api/session/current", { headers }) },
 } as const satisfies Record<string, Readonly<{ op: Op; send: () => Promise<Response> }>>;

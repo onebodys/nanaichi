@@ -76,15 +76,41 @@ struct DeviceBackendTests {
         #expect(await after.next() == nil)
     }
 
+    @Test("前のセッションを出したまま操作すると、次のセッションが開いていれば断り、次のセッションを変えず、何も知らせない")
+    func operationForAnotherSession() async throws {
+        let clock = TestClock()
+        let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
+        let (shown, _) = try inSession(try await backend.startSession(id: eventId()).get())
+        clock.advance(minute)
+        _ = try await backend.operateSession(id: eventId(), kind: .end, session: shown.id).get()
+        let next = try await backend.startSession(id: eventId()).get()
+        let (nextSession, _) = try inSession(next)
+        var events = await backend.subscribe().makeAsyncIterator()
+        #expect(await events.next() == .connected)
+        clock.advance(minute)
+
+        #expect(
+            await backend.operateSession(id: eventId(), kind: .end, session: shown.id)
+                == .failure(.rejected(.anotherSessionInProgress)))
+
+        let current = try await backend.getCurrentSession().get()
+        #expect(current.revision == next.revision)
+        #expect(try inSession(current).session == nextSession)
+        let paused = try await backend.operateSession(id: eventId(), kind: .pause, session: nextSession.id).get()
+        #expect(await events.next() == .message(.sessionChanged(paused)))
+    }
+
     @Test("想定内の失敗は Rejected で返し、そのとき確定した自動終了は保存する")
     func rejectedKeepsAutoEnd() async throws {
         let database = TemporaryDatabase()
         let clock = TestClock()
         let backend = database.backend(clock)
-        _ = try await backend.startSession(id: eventId()).get()
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
         clock.advance(day)
 
-        #expect(await backend.operateSession(id: eventId(), kind: .pause) == .failure(.rejected(.noSessionInProgress)))
+        #expect(
+            await backend.operateSession(id: eventId(), kind: .pause, session: session.id)
+                == .failure(.rejected(.noSessionInProgress)))
         let endedBy = try await database.connection().read { try String.fetchOne($0, sql: "SELECT ended_by FROM sessions") }
         #expect(endedBy == "AutoEnd")
     }
@@ -171,10 +197,10 @@ struct DeviceBackendTests {
         let clock = TestClock()
         let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
         clock.advance(10 * minute)
-        _ = try await backend.startSession(id: eventId()).get()
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
         clock.advance(-10 * minute)
 
-        let paused = try await backend.operateSession(id: eventId(), kind: .pause).get()
+        let paused = try await backend.operateSession(id: eventId(), kind: .pause, session: session.id).get()
         guard case .session(let serverTime, _, _, let state) = paused else {
             Issue.record("一時停止したのにセッションがない")
             return
@@ -187,10 +213,10 @@ struct DeviceBackendTests {
     func clockStandsStill() async throws {
         let clock = TestClock()
         let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
-        _ = try await backend.startSession(id: eventId()).get()
-        _ = try await backend.operateSession(id: eventId(), kind: .pause).get()
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
+        _ = try await backend.operateSession(id: eventId(), kind: .pause, session: session.id).get()
 
-        let resumed = try await backend.operateSession(id: eventId(), kind: .resume).get()
+        let resumed = try await backend.operateSession(id: eventId(), kind: .resume, session: session.id).get()
         guard case .session(let serverTime, _, _, _) = resumed else {
             Issue.record("再開したのにセッションがない")
             return

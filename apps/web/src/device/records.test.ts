@@ -33,18 +33,17 @@ describe("端末の時計", () => {
     let clock = at(0);
     const now = () => deviceNow(() => clock, draft.current);
 
-    startSession(deps)({ id: crypto.randomUUID() }, now(), newSessionId());
+    const session = newSessionId();
+    const operate = (kind: string, time: Date) =>
+      operateSession(deps)({ id: crypto.randomUUID(), kind, session }, time);
+    startSession(deps)({ id: crypto.randomUUID() }, now(), session);
     clock = at(5);
-    expect(
-      Result.isSuccess(operateSession(deps)({ id: crypto.randomUUID(), kind: "Pause" }, now())),
-    ).toBe(true);
+    expect(Result.isSuccess(operate("Pause", now()))).toBe(true);
     clock = at(3);
 
-    expect(() =>
-      operateSession(deps)({ id: crypto.randomUUID(), kind: "Resume" }, clock),
-    ).toThrow();
-    const resumed = operateSession(deps)({ id: crypto.randomUUID(), kind: "Resume" }, now());
-    const ended = operateSession(deps)({ id: crypto.randomUUID(), kind: "End" }, now());
+    expect(() => operate("Resume", clock)).toThrow();
+    const resumed = operate("Resume", now());
+    const ended = operate("End", now());
 
     expect(Result.isSuccess(resumed)).toBe(true);
     expect(ended).toMatchObject({
@@ -59,11 +58,12 @@ describe("端末の時計", () => {
     let clock = at(10);
     const now = () => deviceNow(() => clock, draft.current);
 
+    const session = newSessionId();
     const operate = (kind: string) =>
-      expect(Result.isSuccess(operateSession(deps)({ id: crypto.randomUUID(), kind }, now()))).toBe(
-        true,
-      );
-    startSession(deps)({ id: crypto.randomUUID() }, now(), newSessionId());
+      expect(
+        Result.isSuccess(operateSession(deps)({ id: crypto.randomUUID(), kind, session }, now())),
+      ).toBe(true);
+    startSession(deps)({ id: crypto.randomUUID() }, now(), session);
     operate("Pause");
     clock = at(3);
     operate("Resume");
@@ -104,10 +104,11 @@ describe("書き換えたセッションだけが変わる", () => {
     const draft: Draft = { base: DeviceRecords.empty, current: DeviceRecords.empty, revision: 0 };
     const deps = recordsDeps(draft);
     const written = Array.from({ length: 2 }, (_, i) => {
-      startSession(deps)({ id: crypto.randomUUID() }, at(i * 10), newSessionId());
+      const session = newSessionId();
+      startSession(deps)({ id: crypto.randomUUID() }, at(i * 10), session);
       const id = entryId();
       writeJournalEntry(deps)({ id, body: `${i + 1}つ目` }, at(i * 10 + 1));
-      operateSession(deps)({ id: crypto.randomUUID(), kind: "End" }, at(i * 10 + 2));
+      operateSession(deps)({ id: crypto.randomUUID(), kind: "End", session }, at(i * 10 + 2));
       return id;
     });
     startSession(deps)({ id: crypto.randomUUID() }, at(30), newSessionId());

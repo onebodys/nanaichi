@@ -77,9 +77,9 @@ func debugBackend(_ backend: any Backend) -> any Backend {
         func startSession(id: SessionEventId) async -> Result<SessionSnapshot, BackendError> {
             await base.startSession(id: id)
         }
-        func operateSession(id: SessionEventId, kind: SessionOperationKind) async
+        func operateSession(id: SessionEventId, kind: SessionOperationKind, session: SessionId) async
             -> Result<SessionSnapshot, BackendError>
-        { await base.operateSession(id: id, kind: kind) }
+        { await base.operateSession(id: id, kind: kind, session: session) }
         func editJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
             -> Result<JournalEntry, BackendError>
         { await base.editJournalEntry(id: id, body: body, tags: tags) }

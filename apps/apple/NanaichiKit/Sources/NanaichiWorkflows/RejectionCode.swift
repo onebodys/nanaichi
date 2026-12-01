@@ -19,6 +19,7 @@ extension OperateSessionError: WorkflowError {
     public var rejectionCode: ApiErrorCode {
         switch self {
         case .noSessionInProgress: .noSessionInProgress
+        case .anotherSessionInProgress: .anotherSessionInProgress
         case .operationRejected: .operationRejected
         case .eventIdConflict: .eventIdConflict
         }

@@ -32,7 +32,9 @@ public protocol Backend: Sendable {
     /// セッションを開始する。`id` は開始の操作イベントの ID（ADR 0007）。
     /// やり直すときは同じ ID で送れば、二重に開始しない
     func startSession(id: SessionEventId) async -> Result<SessionSnapshot, BackendError>
-    func operateSession(id: SessionEventId, kind: SessionOperationKind) async
+    /// セッション `session`（画面が出しているセッション）に操作を加える。いま開いているのが別のセッションなら、
+    /// 記録せずに `anotherSessionInProgress` で断られる
+    func operateSession(id: SessionEventId, kind: SessionOperationKind, session: SessionId) async
         -> Result<SessionSnapshot, BackendError>
     /// ジャーナル記入を書く。`id` は記入の ID（ADR 0010）。やり直すときは同じ ID で送れば、二重に書かない。
     /// `body` は入力したままの本文で、空白だけなら断られる

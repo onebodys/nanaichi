@@ -4,7 +4,13 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { EntriesOnDateJsonSchema, JournalCalendarJsonSchema } from "../domain/journal-calendar.ts";
 import { schemaResult } from "../domain/schema-result.ts";
 import { TaggedEntriesPageJsonSchema } from "../domain/tagged-entries.ts";
-import { prepareDatabase, request, resetStorage, signInAs } from "./workers-test-harness.ts";
+import {
+  prepareDatabase,
+  request,
+  resetStorage,
+  shownSessionId,
+  signInAs,
+} from "./workers-test-harness.ts";
 
 // 時計の扱いは stats-api.workers.test.ts と同じ。alarm がすぐ鳴らないよう、本当の時計より先の時刻でテストする。
 // 2100-01-01 0:00（UTC）は日本時間の 9:00
@@ -36,8 +42,15 @@ const withBody = (method: string, body: unknown): RequestInit => ({
 });
 
 const start = () => request("/api/session", withBody("POST", { id: crypto.randomUUID() }));
-const end = () =>
-  request("/api/session/commands", withBody("POST", { id: crypto.randomUUID(), kind: "End" }));
+const end = async () =>
+  request(
+    "/api/session/commands",
+    withBody("POST", {
+      id: crypto.randomUUID(),
+      kind: "End",
+      session: await shownSessionId(headers),
+    }),
+  );
 const write = async (body: string, tags: ReadonlyArray<string> = []) =>
   (
     await request("/api/journal-entries", withBody("POST", { id: crypto.randomUUID(), body, tags }))

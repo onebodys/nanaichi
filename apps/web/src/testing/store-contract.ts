@@ -65,6 +65,9 @@ const mode = (
   BreakToFocus: "Auto",
 });
 
+/** 画面が出しているセッション。セッションがなければ、どのセッションでもない ID */
+const shownSession = (deps: RecordsDeps): string => deps.findOpenSession()?.id ?? uuid();
+
 /** UserDO と同じ呼び方でワークフローを動かす（入力は HTTP の本文と同じ形） */
 const operator = (deps: RecordsDeps) => {
   const run = <T>(now: Date, work: () => T): T => {
@@ -77,8 +80,13 @@ const operator = (deps: RecordsDeps) => {
       run(now, () =>
         startSession(deps)({ id }, now, v.parse(SessionId.schema, crypto.randomUUID())),
       ),
-    operate: (now: Date, kind: SessionOperation["kind"], id: string = uuid()) =>
-      run(now, () => operateSession(deps)({ id, kind }, now)),
+    /** `session` を省くと、いま開いているセッションを操作する（画面が今の様子を出しているとき） */
+    operate: (
+      now: Date,
+      kind: SessionOperation["kind"],
+      session: string = shownSession(deps),
+      id: string = uuid(),
+    ) => run(now, () => operateSession(deps)({ id, kind, session }, now)),
     current: (now: Date) => run(now, () => getCurrentSession(deps)(now)),
     write: (
       now: Date,
@@ -160,6 +168,89 @@ export const storeContract = (freshStore: FreshStore): void => {
         const resent = inSession(succeeded(store.start(at(2), startId)));
         expect(resent.session.id).toBe(first.session.id);
         expect(resent.session.events).toHaveLength(1);
+      });
+    });
+
+    test("確かめたセッションが終わって次のセッションが始まっていると、確かめたセッションへの操作は断られ、次のセッションには当たらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const shown = inSession(succeeded(store.start(at(0)))).session.id;
+        succeeded(store.operate(at(1), "End", shown));
+        const next = inSession(succeeded(store.start(at(2))));
+
+        expect(failed(store.operate(at(3), "End", shown))).toEqual({
+          kind: "AnotherSessionInProgress",
+        });
+        const current = inSession(store.current(at(4)));
+        expect(current.revision).toBe(next.revision);
+        expect(current.session).toEqual(next.session);
+        expect(current.state.kind).toBe("Focus");
+      });
+    });
+
+    test("終了の答えが返らずに同じ終了を送り直すと、閉じたセッションの終了の様子が返り、記録は変わらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const shown = inSession(succeeded(store.start(at(0)))).session.id;
+        const endId = uuid();
+        const ended = inSession(succeeded(store.operate(at(1), "End", shown, endId)));
+
+        const resent = inSession(succeeded(store.operate(at(2), "End", shown, endId)));
+
+        expect(resent.revision).toBe(ended.revision);
+        expect(resent.session).toEqual(ended.session);
+        expect(resent.state).toEqual(ended.state);
+        expect(store.current(at(3)).kind).toBe("NoSession");
+      });
+    });
+
+    test("終了の答えが返らないうちに次のセッションが始まり、同じ終了を送り直すと、終えたセッションの様子は返さずに断り、次のセッションには当たらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const shown = inSession(succeeded(store.start(at(0)))).session.id;
+        const endId = uuid();
+        succeeded(store.operate(at(1), "End", shown, endId));
+        const next = inSession(succeeded(store.start(at(2))));
+
+        expect(failed(store.operate(at(3), "End", shown, endId))).toEqual({
+          kind: "AnotherSessionInProgress",
+        });
+        const current = inSession(store.current(at(4)));
+        expect(current.revision).toBe(next.revision);
+        expect(current.session).toEqual(next.session);
+      });
+    });
+
+    test("記録済みの操作と同じ ID で別のセッションへの操作が届くと、ID の衝突として断る", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const pauseId = uuid();
+        succeeded(store.start(at(0)));
+        succeeded(store.operate(at(1), "Pause", undefined, pauseId));
+        succeeded(store.operate(at(2), "End"));
+        const next = inSession(succeeded(store.start(at(3))));
+
+        expect(failed(store.operate(at(4), "Pause", next.session.id, pauseId))).toEqual({
+          kind: "EventIdConflict",
+          eventId: pauseId,
+        });
+        const current = inSession(store.current(at(5)));
+        expect(current.revision).toBe(next.revision);
+        expect(current.session).toEqual(next.session);
+      });
+    });
+
+    test("確かめたセッションのあとに始まったセッションも自動終了していれば、確かめたセッションへの操作はセッションの外として断る", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const shown = inSession(succeeded(store.start(at(0)))).session.id;
+        succeeded(store.operate(at(1), "End", shown));
+        succeeded(store.start(at(2)));
+
+        expect(failed(store.operate(at(61), "Pause", shown))).toEqual({
+          kind: "NoSessionInProgress",
+        });
+        expect(store.current(at(62)).kind).toBe("NoSession");
       });
     });
 

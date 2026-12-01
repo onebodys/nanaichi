@@ -21,10 +21,12 @@ private struct Operator {
         try run(now) { try startSession(records, id: id, now: now, newSessionId: sessionId()) }
     }
 
-    func operate(_ now: Instant, _ kind: SessionOperationKind, id: SessionEventId = eventId()) throws
-        -> Result<SessionSnapshot, OperateSessionError>
-    {
-        try run(now) { try operateSession(records, id: id, kind: kind, now: now) }
+    /// `session` を省くと、いま開いているセッションを操作する（画面が今の様子を出しているとき）
+    func operate(
+        _ now: Instant, _ kind: SessionOperationKind, session: SessionId? = nil, id: SessionEventId = eventId()
+    ) throws -> Result<SessionSnapshot, OperateSessionError> {
+        let session = try session ?? records.findOpenSession()?.id ?? sessionId()
+        return try run(now) { try operateSession(records, id: id, kind: kind, session: session, now: now) }
     }
 
     func current(_ now: Instant) throws -> SessionSnapshot {
@@ -138,6 +140,87 @@ struct SessionContractTests {
             let resent = try inSession(store.start(at(2), id: startId).get())
             #expect(resent.session.id == first.session.id)
             #expect(resent.session.events.operations.isEmpty)
+        }
+    }
+
+    @Test("確かめたセッションが終わって次のセッションが始まっていると、確かめたセッションへの操作は断られ、次のセッションには当たらない")
+    func operationForCheckedSessionMissesNextSession() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let shown = try inSession(store.start(at(0)).get()).session.id
+            _ = try store.operate(at(1), .end, session: shown).get()
+            let next = try store.start(at(2)).get()
+
+            #expect(try failed(store.operate(at(3), .end, session: shown)) == .anotherSessionInProgress)
+            let current = try store.current(at(4))
+            #expect(current.revision == next.revision)
+            #expect(try inSession(current).session == inSession(next).session)
+            #expect(try inSession(current).state.kind == .focus)
+        }
+    }
+
+    @Test("終了の答えが返らずに同じ終了を送り直すと、閉じたセッションの終了の様子が返り、記録は変わらない")
+    func resentEndReturnsEndedSession() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let shown = try inSession(store.start(at(0)).get()).session.id
+            let endId = eventId()
+            let ended = try store.operate(at(1), .end, session: shown, id: endId).get()
+
+            let resent = try store.operate(at(2), .end, session: shown, id: endId).get()
+
+            #expect(resent.revision == ended.revision)
+            #expect(try inSession(resent).session == inSession(ended).session)
+            #expect(try inSession(resent).state == inSession(ended).state)
+            #expect(try isNoSession(store.current(at(3))))
+        }
+    }
+
+    @Test("終了の答えが返らないうちに次のセッションが始まり、同じ終了を送り直すと、終えたセッションの様子は返さずに断り、次のセッションには当たらない")
+    func resentEndAfterNextSessionStarted() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let shown = try inSession(store.start(at(0)).get()).session.id
+            let endId = eventId()
+            _ = try store.operate(at(1), .end, session: shown, id: endId).get()
+            let next = try store.start(at(2)).get()
+
+            #expect(try failed(store.operate(at(3), .end, session: shown, id: endId)) == .anotherSessionInProgress)
+            let current = try store.current(at(4))
+            #expect(current.revision == next.revision)
+            #expect(try inSession(current).session == inSession(next).session)
+        }
+    }
+
+    @Test("記録済みの操作と同じ ID で別のセッションへの操作が届くと、ID の衝突として断る")
+    func recordedIdForAnotherSession() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let pauseId = eventId()
+            _ = try store.start(at(0)).get()
+            _ = try store.operate(at(1), .pause, id: pauseId).get()
+            _ = try store.operate(at(2), .end).get()
+            let next = try store.start(at(3)).get()
+
+            #expect(
+                try failed(store.operate(at(4), .pause, session: inSession(next).session.id, id: pauseId))
+                    == .eventIdConflict(EventIdConflict(eventId: pauseId)))
+            let current = try store.current(at(5))
+            #expect(current.revision == next.revision)
+            #expect(try inSession(current).session == inSession(next).session)
+        }
+    }
+
+    @Test("確かめたセッションのあとに始まったセッションも自動終了していれば、確かめたセッションへの操作はセッションの外として断る")
+    func nextSessionAutoEndedToo() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let shown = try inSession(store.start(at(0)).get()).session.id
+            _ = try store.operate(at(1), .end, session: shown).get()
+            _ = try store.start(at(2)).get()
+
+            #expect(try failed(store.operate(at(61), .pause, session: shown)) == .noSessionInProgress)
+            #expect(try isNoSession(store.current(at(62))))
         }
     }
 

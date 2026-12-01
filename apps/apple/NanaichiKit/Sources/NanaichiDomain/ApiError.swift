@@ -11,6 +11,8 @@ public enum ApiErrorCode: String, CaseIterable, Codable, Sendable {
     case sessionAlreadyInProgress = "SESSION_ALREADY_IN_PROGRESS"
     /// セッションの外での操作やジャーナル記入（409）
     case noSessionInProgress = "NO_SESSION_IN_PROGRESS"
+    /// 操作したセッションとは別のセッションが開いている（409）
+    case anotherSessionInProgress = "ANOTHER_SESSION_IN_PROGRESS"
     /// その状態ではできない操作（409）
     case operationRejected = "OPERATION_REJECTED"
     /// 記録済みの操作イベントと同じ ID で別の操作（409、ADR 0007）

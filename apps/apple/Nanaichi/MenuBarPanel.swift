@@ -87,8 +87,9 @@ struct MenuBarPanel: View {
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("menubar.summary")
             startButton
-        case .inSession(_, let state, let operations):
-            InSessionPanel(model: model, state: state, operations: operations, writeJournal: writeJournal)
+        case .inSession(let session, let state, let operations):
+            InSessionPanel(
+                model: model, session: session.id, state: state, operations: operations, writeJournal: writeJournal)
         }
     }
 
@@ -116,6 +117,7 @@ struct MenuBarPanel: View {
 
 private struct InSessionPanel: View {
     let model: TimerModel
+    let session: SessionId
     let state: UnendedTimerState
     let operations: [SessionOperationKind]
     let writeJournal: () -> Void
@@ -141,7 +143,8 @@ private struct InSessionPanel: View {
         remaining
         RoundBar(progress: roundProgressOf(state))
             .accessibilityIdentifier("menubar.round")
-        OperationButtons(model: model, state: state, operations: operations, identifierPrefix: "menubar.")
+        OperationButtons(
+            model: model, session: session, state: state, operations: operations, identifierPrefix: "menubar.")
         if state.kind == .journal {
             Button("ジャーナル記入を書く…", action: writeJournal)
                 .buttonStyle(.link)

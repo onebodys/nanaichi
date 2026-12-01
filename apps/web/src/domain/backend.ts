@@ -5,7 +5,7 @@ import type { DeletedJournalEntry, JournalEntry, JournalEntryId } from "./journa
 import type { EntriesOnDate, JournalCalendar, JournalMonth } from "./journal-calendar.ts";
 import type { LocalDate } from "./local-date.ts";
 import type { SessionEventId, SessionOperation } from "./session-event.ts";
-import type { SessionSnapshot } from "./session.ts";
+import type { SessionId, SessionSnapshot } from "./session.ts";
 import type { StatsPeriod, StatsReport } from "./stats.ts";
 import type { DeletedTag, TagDeletion, TagList, TagName, TagUsageList } from "./tag.ts";
 import type { TaggedEntriesPage } from "./tagged-entries.ts";
@@ -31,7 +31,15 @@ export type Backend = Readonly<{
    * やり直すときは同じ ID で送れば、二重に開始しない。
    */
   startSession: (id: SessionEventId) => Call<SessionSnapshot>;
-  operateSession: (id: SessionEventId, kind: SessionOperation["kind"]) => Call<SessionSnapshot>;
+  /**
+   * セッション `session`（画面が出しているセッション）に操作を加える。いま開いているのが別のセッションなら、
+   * 記録せずに `ANOTHER_SESSION_IN_PROGRESS` で断られる
+   */
+  operateSession: (
+    id: SessionEventId,
+    kind: SessionOperation["kind"],
+    session: SessionId,
+  ) => Call<SessionSnapshot>;
   /**
    * ジャーナル記入を書く。`id` は記入の ID（ADR 0010）。
    * やり直すときは同じ ID で送れば、二重に書かない。

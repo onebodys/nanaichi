@@ -132,8 +132,10 @@ public actor DeviceBackend: Backend {
         }
     }
 
-    public func operateSession(id: SessionEventId, kind: SessionOperationKind) -> Result<SessionSnapshot, BackendError> {
-        run { records, now in try operateSessionCommand(records, id: id, kind: kind, now: now) }
+    public func operateSession(id: SessionEventId, kind: SessionOperationKind, session: SessionId)
+        -> Result<SessionSnapshot, BackendError>
+    {
+        run { records, now in try operateSessionCommand(records, id: id, kind: kind, session: session, now: now) }
     }
 
     public func writeJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) -> Result<JournalEntry, BackendError> {

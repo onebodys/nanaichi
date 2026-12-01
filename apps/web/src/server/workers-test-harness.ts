@@ -1,6 +1,13 @@
-import { applyD1Migrations, createExecutionContext, reset } from "cloudflare:test";
+import {
+  applyD1Migrations,
+  createExecutionContext,
+  reset,
+  runInDurableObject,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import * as v from "valibot";
 import { vi } from "vite-plus/test";
+import { SessionSnapshotJsonSchema } from "../domain/session.ts";
 import { app } from "./app.ts";
 import { createTestAuth } from "./test-auth.ts";
 
@@ -104,6 +111,31 @@ export const resetStorage = (): Promise<void> => {
 export const request = (path: string, init?: RequestInit, origin = ORIGIN): Promise<Response> =>
   Promise.resolve(
     app.fetch(new Request(`${origin}${path}`, init), testEnv, createExecutionContext()),
+  );
+
+/**
+ * 画面が出しているセッションの ID。操作の本文の `session` に添える。画面と同じく、いまのセッションを読んで決める。
+ * セッションがなければ、どのセッションでもない ID
+ */
+export const shownSessionId = async (headers: HeadersInit): Promise<string> => {
+  const snapshot = v.parse(
+    SessionSnapshotJsonSchema,
+    await (await request("/api/session/current", { headers })).json(),
+  );
+  return snapshot.kind === "Session" ? snapshot.session.id : crypto.randomUUID();
+};
+
+/**
+ * ユーザー `userId` のいま開いているセッションの ID を、UserDO の記録から直接読む。`shownSessionId` と違い要求を送らないので、
+ * 要求ごとに UserDO を1回通る前提のトレースで使う。開いているセッションがなければ、どのセッションでもない ID
+ */
+export const openSessionId = (userId: string): Promise<string> =>
+  runInDurableObject(
+    env.USER_DO.getByName(userId),
+    (_, state) =>
+      state.storage.sql
+        .exec<{ id: string }>("SELECT id FROM sessions WHERE ended_at IS NULL")
+        .toArray()[0]?.id ?? crypto.randomUUID(),
   );
 
 /**

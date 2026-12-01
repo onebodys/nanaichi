@@ -90,8 +90,8 @@ export const createDeviceBackend = ({
     getCurrentSession: () => run(read((deps, now) => Result.succeed(getCurrentSession(deps)(now)))),
     startSession: (id) =>
       run((deps, now) => startSessionCommand(deps)({ id }, now, newSessionId())),
-    operateSession: (id, kind) =>
-      run((deps, now) => operateSessionCommand(deps)({ id, kind }, now)),
+    operateSession: (id, kind, session) =>
+      run((deps, now) => operateSessionCommand(deps)({ id, kind, session }, now)),
     writeJournalEntry: (id, body, tags) =>
       run((deps, now) => writeJournalEntryCommand(deps)({ id, body, tags }, now)),
     editJournalEntry: (id, body, tags) =>

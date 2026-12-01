@@ -6,7 +6,13 @@ import { DeletedJournalEntryJsonSchema, JournalEntryJsonSchema } from "../domain
 import { schemaResult } from "../domain/schema-result.ts";
 import { DeletedTagJsonSchema, TagListJsonSchema, TagUsageListJsonSchema } from "../domain/tag.ts";
 import { TimelinePageJsonSchema } from "../domain/timeline.ts";
-import { prepareDatabase, request, resetStorage, signInAs } from "./workers-test-harness.ts";
+import {
+  prepareDatabase,
+  request,
+  resetStorage,
+  shownSessionId,
+  signInAs,
+} from "./workers-test-harness.ts";
 
 // 時計の扱いは session-api.workers.test.ts と同じ。alarm がすぐ鳴らないよう、本当の時計より先の時刻でテストする
 const STARTED_AT = Date.UTC(2100, 0, 1, 0, 0, 0);
@@ -41,8 +47,11 @@ const withBody = (method: string, body: unknown): RequestInit => ({
 });
 
 const start = () => request("/api/session", withBody("POST", { id: crypto.randomUUID() }));
-const operate = (kind: string) =>
-  request("/api/session/commands", withBody("POST", { id: crypto.randomUUID(), kind }));
+const operate = async (kind: string) =>
+  request(
+    "/api/session/commands",
+    withBody("POST", { id: crypto.randomUUID(), kind, session: await shownSessionId(headers) }),
+  );
 /** `tags` を省くと、タグの項目を送らない（タグに対応する前の画面と同じ） */
 const write = (body: unknown, id: string = crypto.randomUUID(), tags?: unknown) =>
   request("/api/journal-entries", withBody("POST", { id, body, tags }));

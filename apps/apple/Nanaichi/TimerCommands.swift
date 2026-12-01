@@ -21,8 +21,12 @@ struct TimerCommands: Commands {
                 .disabled(!model.canStart)
         }
         CommandMenu("タイマー") {
+            // メニューを描いたときに出しているセッションに当てる。セッション中でなければ、どの操作も押せない
+            let shown = model.view.writableSession
             ForEach(menuOperations, id: \.self) { kind in
-                Button(menuTextOf(kind)) { model.operate(kind) }
+                Button(menuTextOf(kind)) {
+                    if let shown { model.operate(kind, session: shown) }
+                }
                     .keyboardShortcut(shortcutOf(kind))
                     .disabled(!model.canOperate(kind))
             }

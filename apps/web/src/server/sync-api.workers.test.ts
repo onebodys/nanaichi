@@ -9,6 +9,7 @@ import {
   prepareDatabase,
   request,
   resetStorage,
+  shownSessionId,
   signInAs,
 } from "./workers-test-harness.ts";
 
@@ -87,8 +88,11 @@ const withBody = (method: string, body: unknown): RequestInit => ({
 });
 
 const start = () => request("/api/session", withBody("POST", { id: crypto.randomUUID() }));
-const operate = (kind: string) =>
-  request("/api/session/commands", withBody("POST", { id: crypto.randomUUID(), kind }));
+const operate = async (kind: string) =>
+  request(
+    "/api/session/commands",
+    withBody("POST", { id: crypto.randomUUID(), kind, session: await shownSessionId(headers) }),
+  );
 const write = (body: string, id: string = crypto.randomUUID()) =>
   request("/api/journal-entries", withBody("POST", { id, body }));
 

@@ -18,7 +18,13 @@ import { Session, SessionId } from "../domain/session.ts";
 import { StatsReportJsonSchema } from "../domain/stats.ts";
 import { TagName } from "../domain/tag.ts";
 import { TimelinePageJsonSchema, type TimelinePage } from "../domain/timeline.ts";
-import { prepareDatabase, request, resetStorage, signInAs } from "./workers-test-harness.ts";
+import {
+  prepareDatabase,
+  request,
+  resetStorage,
+  shownSessionId,
+  signInAs,
+} from "./workers-test-harness.ts";
 
 // 時計の扱いは session-api.workers.test.ts と同じ。alarm がすぐ鳴らないよう、本当の時計より先の時刻でテストする。
 // この端末の記録はアカウントの「いま」より前の日に記録したものとして作る
@@ -233,8 +239,11 @@ const currentMode = async (): Promise<AdvanceMode> => {
 
 const putMode = (mode: AdvanceMode) => request("/api/settings/advance-mode", withBody("PUT", mode));
 const startAccountSession = () => request("/api/session", withBody("POST", { id: uuid() }));
-const operate = (kind: string) =>
-  request("/api/session/commands", withBody("POST", { id: uuid(), kind }));
+const operate = async (kind: string) =>
+  request(
+    "/api/session/commands",
+    withBody("POST", { id: uuid(), kind, session: await shownSessionId(headers) }),
+  );
 const write = (body: string, tags: ReadonlyArray<string> = []) =>
   request("/api/journal-entries", withBody("POST", { id: uuid(), body, tags }));
 
