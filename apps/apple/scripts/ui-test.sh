@@ -1,14 +1,13 @@
 #!/bin/sh
 # Apple のアプリの XCUITest を走らせ、撮った画面を書き出す（ADR 0028、ADR 0031）。
 #
-#   sh scripts/ui-test.sh          Mac のアプリ。.uitest/screenshots/<名前>.png に書き出す
+#   sh scripts/ui-test.sh          Mac のアプリ。.uitest/screenshots/<名前>.png に書き出す。Mac は凍結中で流さない（ADR 0034）
 #   sh scripts/ui-test.sh iphone   iPhone のアプリを iOS のシミュレーターで。.uitest-iphone/screenshots/<名前>.png に書き出す
 #   sh scripts/ui-test.sh watch    Watch のアプリを watchOS のシミュレーターで。.uitest-watch/screenshots/<名前>.png に書き出す
 #
 # 2つ目の引数で流すテストを絞れる。3つ目の引数で、そのテストを続けて流す回数を選べる（1回でも落ちればそこで止めて失敗にする）
 #
 #   sh scripts/ui-test.sh iphone PhoneTimerTests/testOneRoundOnTheDeviceRecordStore   その1つのテストだけ
-#   sh scripts/ui-test.sh mac TimerTests                                              そのクラスのテストだけ
 #   sh scripts/ui-test.sh watch WatchTimerTests/testPhoneUnreachable 5                続けて5回
 #
 # 手元では関係するテストだけを流し、全部は CI（PR の ui-test のラベル）で確かめる（docs/E2E.md）。

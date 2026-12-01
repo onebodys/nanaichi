@@ -151,7 +151,7 @@ Obsidian と手元のポモドーロタイマーをやめて、**nanaichi だけ
 
 ## 長期ゴール（スコープ外だが設計上想定しておく）
 
-- **iPhone + Apple Watch ネイティブアプリ**（Bluebird のような出来の良いタイマー体験を踏襲）。Swift・SwiftUI で作る。Mac（メニューバー常駐）を先に作り、iPhone + Watch は同じ Swift Package の上にそのあと作る（ADR 0015、ADR 0028）
+- **iPhone + Apple Watch ネイティブアプリ**（Bluebird のような出来の良いタイマー体験を踏襲）。Swift・SwiftUI で作る。Mac（メニューバー常駐）を先に作り、iPhone + Watch は同じ Swift Package の上にそのあと作った（ADR 0015、ADR 0028）。Mac のアプリは当面凍結し、機能を足さずにビルドできることだけを確かめる。Mac では Web（PWA）を使ってもらい、iPhone + Watch を磨く（2026-12-01、ADR 0034）
   - ドメインは TS と Swift の2つで持ち、TS のテストケースを書き出したゴールデンケースを両方で通して、同じ振る舞いをすることを確かめる
   - デザインは OS 間で揃えず、それぞれのプラットフォームの流儀に合わせる
   - Watch の振動、フェーズの切り替わりのローカル通知、Live Activity などネイティブでしか得られない知らせ方を使う
