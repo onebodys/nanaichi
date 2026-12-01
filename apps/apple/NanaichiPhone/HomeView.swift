@@ -2,54 +2,57 @@ import NanaichiPresentation
 import SwiftUI
 import UIKit
 
-/// iPhone のホーム（docs/PRODUCT.md「画面」）。Web のスマホと同じく、上にタイマー、その下にジャーナル記入。
+/// iPhone のホーム（docs/PRODUCT.md「画面」）。タイマーだけを、スクロールせずに画面に収める。ジャーナル記入は
+/// ツールバーの鉛筆のボタンで開くシートで書き、ジャーナルのフェーズに入ったらシートを自動で開く（Issue #121）。
 /// タイムラインは出さない（Issue #70 のやらないこと）。iPad でも同じ画面を、読みやすい幅にして中央に置く
 struct HomeView: View {
     let timer: TimerModel
+    /// ほかのシート（アカウントの画面、取り込むかの確かめ）を出している。シートは1つずつしか出せないので、
+    /// その間はジャーナルのフェーズに入っても記入のシートを自動で開かない
+    let presentingOther: Bool
     /// アカウントの画面を開く
     let openAccount: () -> Void
+    @State private var composer: JournalComposer
+    @State private var showsJournal = false
+
+    init(timer: TimerModel, presentingOther: Bool, openAccount: @escaping () -> Void) {
+        self.timer = timer
+        self.presentingOther = presentingOther
+        self.openAccount = openAccount
+        _composer = State(initialValue: JournalComposer(timer: timer))
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        TimerPane(model: timer)
-                            .id(timerAnchor)
-                        Divider()
-                        JournalComposer(model: timer)
-                            .padding(20)
-                            .id(journalAnchor)
+            TimerPane(model: timer, layout: .phone)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+                .navigationTitle("nanaichi")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: openAccount) {
+                            Label("アカウント", systemImage: "person.crop.circle")
+                        }
+                        .accessibilityIdentifier("toolbar.account")
                     }
-                    .frame(maxWidth: 640)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                // ジャーナルのフェーズに入って入力欄にカーソルを置いたら、キーボードに隠れないところまで送る。
-                // ジャーナルが終わったら、フェーズと残り時間が見えるようタイマーへ戻す
-                .onChange(of: timer.view.journalPhase) { _, phase in
-                    withAnimation {
-                        if phase != nil {
-                            proxy.scrollTo(journalAnchor, anchor: .bottom)
-                        } else {
-                            proxy.scrollTo(timerAnchor, anchor: .top)
+                    ToolbarItem(placement: .topBarTrailing) {
+                        TodayFocusView(today: timer.todayFocus)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        JournalButton(composer: composer, inJournalPhase: timer.view.journalPhase != nil) {
+                            showsJournal = true
                         }
                     }
                 }
-            }
-            .navigationTitle("nanaichi")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: openAccount) {
-                        Label("アカウント", systemImage: "person.crop.circle")
-                    }
-                    .accessibilityIdentifier("toolbar.account")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    TodayFocusView(today: timer.todayFocus)
-                }
-            }
+        }
+        .sheet(isPresented: $showsJournal) {
+            JournalSheet(timer: timer, composer: composer)
+        }
+        // ジャーナルのフェーズに入ったら、すぐ書けるよう記入のシートを開く（Web で入力欄にカーソルを置くのに当たる）。
+        // 閉じても、鉛筆のボタンからまた開ける
+        .onChange(of: timer.view.journalPhase) { _, phase in
+            if phase != nil, !presentingOther { showsJournal = true }
         }
         // セッション中は画面の自動消灯を防ぐ（docs/PRODUCT.md「タイマー」）
         .onChange(of: timer.view.isInSession, initial: true) { _, inSession in
@@ -58,9 +61,6 @@ struct HomeView: View {
     }
 }
 
-private let timerAnchor = "timer"
-private let journalAnchor = "journal"
-
 /// 記録先が替わったら、ホームを作り直す（Web でページを読み込み直すのと同じ、ADR 0019）。前の記録先の画面の状態
 /// （`@State` を含む）を次の記録先に持ち越さない。アカウントの画面と知らせは作り直さずに出し続ける
 struct PhoneRootView: View {
@@ -68,7 +68,9 @@ struct PhoneRootView: View {
     @State private var showsAccount = false
 
     var body: some View {
-        HomeView(timer: model.services.timer) { showsAccount = true }
+        HomeView(
+            timer: model.services.timer, presentingOther: showsAccount || model.importer?.prompt != nil
+        ) { showsAccount = true }
             .id(ObjectIdentifier(model.services))
             .sheet(isPresented: $showsAccount) { AccountScreen(model: model) }
             // アカウントの画面からログインしたときは、そちらで確かめる

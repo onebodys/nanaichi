@@ -2,66 +2,136 @@ import NanaichiDomain
 import NanaichiPresentation
 import SwiftUI
 
-/// ジャーナル記入の入力欄（docs/PRODUCT.md「画面」の中央）。
+/// iPhone のジャーナル記入の本文と送れなかった記入（Issue #80、`JournalDraft`。Mac と同じ）。
+/// 記入のシートを閉じても書きかけの本文と送れなかった記入が残るよう、シートの外のホームが持つ（Issue #121）。
 ///
-/// 送信ボタン（書いている間はキーボードの上）で送り、Return は改行にする（iPhone のキーボードには ⌘ がないので、送信キーは選ばせない）。
-/// 送信すると空になり、続けて書ける。セッションの外では書けないので、入力欄を使えなくする。
-/// ジャーナルのフェーズに入ったら、すぐ書けるようカーソルを置き、書く時間だとわかるよう枠をジャーナルの色にする。
-/// タグはつけない（タグをつける欄は Web と Mac で使う。Issue #70）
-///
-/// 送れなかったとき、入力欄が空なら本文を戻す。送っている間に書き足していれば、送れなかった記入を
-/// 入力欄の上の帯に残し、送り直す・入力欄に戻す・捨てるを選べるようにする（Issue #80、`JournalDraft`。Mac と同じ）
-struct JournalComposer: View {
-    let model: TimerModel
-    @State private var draft = JournalDraft()
-    @State private var sending = false
-    @FocusState private var focused: Bool
+/// 送ると本文は空になり、続けて書ける。送れなかったとき、本文が空なら戻す。送っている間に書き足していれば、
+/// 送れなかった記入を帯に残し、送り直す・入力欄に戻す・捨てるを選べるようにする。タグはつけない（Issue #70）
+@Observable
+@MainActor
+final class JournalComposer {
+    var draft = JournalDraft()
+    private(set) var sending = false
+    @ObservationIgnored private let timer: TimerModel
 
-    private var inSession: Bool { model.view.writableSession != nil }
-    private var inJournalPhase: Bool { model.view.journalPhase != nil }
-    private var canSend: Bool {
-        inSession && !sending && !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    init(timer: TimerModel) {
+        self.timer = timer
     }
 
+    /// 書けるセッション。セッションの外なら nil
+    var session: SessionId? { timer.view.writableSession }
+
+    var canSend: Bool {
+        session != nil && !sending && !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func submit() {
+        guard canSend, let session else { return }
+        sending = true
+        // 送っている間も続けて書けるよう、先に空にする
+        let submission = draft.submit(tags: [], in: session, newId: newEntryId)
+        Task {
+            if await !timer.write(submission) { draft.failed(submission, in: session) }
+            sending = false
+        }
+    }
+
+    func resend(_ id: JournalEntryId) {
+        guard let session, let submission = draft.resend(id, in: session) else { return }
+        Task {
+            if await timer.write(submission) { draft.resent(id) } else { draft.resendFailed(id) }
+        }
+    }
+}
+
+/// ツールバーの鉛筆のボタン。記入のシートを開く。セッション中か、送れなかった記入が残っていれば押せる
+/// （セッションの外でも、帯の記入をコピーしたり捨てたりできるように）。ジャーナルのフェーズのあいだはジャーナルの色にする。
+/// 送れなかった記入があれば赤い点を付け、シートを閉じている間に送れなかったときも気づけるようにする
+struct JournalButton: View {
+    let composer: JournalComposer
+    let inJournalPhase: Bool
+    let open: () -> Void
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("ジャーナル記入")
-                .font(.headline)
-            if !draft.unsent.isEmpty {
-                UnsentEntries(
-                    entries: draft.unsent, session: model.view.writableSession, onResend: resend,
-                    onReturnToInput: { draft.returnToInput($0) }, onDiscard: { draft.discard($0) })
+        Button(action: open) {
+            Label {
+                Text("ジャーナル記入")
+            } icon: {
+                Image(systemName: PhaseStyle.journal.symbol)
+                    .overlay(alignment: .topTrailing) {
+                        if !composer.draft.unsent.isEmpty {
+                            Circle().fill(.red).frame(width: 8, height: 8).offset(x: 3, y: -3)
+                        }
+                    }
             }
-            editor
-            HStack {
-                if let message = model.writeErrorMessage {
-                    Text(message)
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .accessibilityIdentifier("journal.error")
+        }
+        // ツールバーは既定の見た目のボタンをアイコンだけに置き換え、赤い点を落とすので、ボタンの見た目をそのまま出させる
+        .buttonStyle(.borderless)
+        .tint(inJournalPhase ? PhaseStyle.journal.color : nil)
+        .disabled(composer.session == nil && composer.draft.unsent.isEmpty)
+        .accessibilityValue(composer.draft.unsent.isEmpty ? "" : "送れなかった記入 \(composer.draft.unsent.count)件")
+        .accessibilityIdentifier("toolbar.journal")
+    }
+}
+
+/// ジャーナル記入のシート（docs/PRODUCT.md「画面」）。タイマーの画面には入力欄を置かず、ここで書く（Issue #121）。
+///
+/// 開いたらすぐ書けるようカーソルを置き、ジャーナルのフェーズのあいだは枠をジャーナルの色にする。送信ボタンは
+/// キーボードに隠れないナビゲーションバーに置き、Return は改行にする（iPhone のキーボードには ⌘ がないので、
+/// 送信キーは選ばせない）。シートに隠れたタイマーの代わりに、いまのフェーズと残り時間を上に出す。
+/// セッションの外では書けないので入力欄を使えなくし、送れなかった記入の帯だけを扱える
+struct JournalSheet: View {
+    let timer: TimerModel
+    @Bindable var composer: JournalComposer
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    private var inSession: Bool { composer.session != nil }
+    private var inJournalPhase: Bool { timer.view.journalPhase != nil }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if case .inSession(_, let state, _) = timer.view {
+                        PhaseLine(state: state)
+                    }
+                    if !composer.draft.unsent.isEmpty {
+                        UnsentEntries(
+                            entries: composer.draft.unsent, session: composer.session, onResend: composer.resend,
+                            onReturnToInput: { composer.draft.returnToInput($0) },
+                            onDiscard: { composer.draft.discard($0) })
+                    }
+                    editor
+                    if let message = timer.writeErrorMessage {
+                        Text(message)
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("journal.error")
+                    }
                 }
-                Spacer()
-                Button("送信", action: submit)
-                    .buttonStyle(.borderedProminent)
-                    .tint(inJournalPhase ? PhaseStyle.journal.color : .accentColor)
-                    .disabled(!canSend)
-                    .accessibilityIdentifier("journal.send")
+                .padding()
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("ジャーナル記入")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("閉じる") { dismiss() }
+                        .accessibilityIdentifier("journal.close")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("送信", action: composer.submit)
+                        .tint(inJournalPhase ? PhaseStyle.journal.color : nil)
+                        .disabled(!composer.canSend)
+                        .accessibilityIdentifier("journal.send")
+                }
             }
         }
-        .toolbar {
-            // 入力欄の下の送信ボタンはキーボードに隠れるので、書いている間はキーボードの上で送る。
-            // Return は改行なので、キーボードを閉じるボタンも並べる
-            ToolbarItemGroup(placement: .keyboard) {
-                Button("閉じる") { focused = false }
-                    .accessibilityIdentifier("journal.dismissKeyboard")
-                Spacer()
-                Button("送信", action: submit)
-                    .fontWeight(.semibold)
-                    .disabled(!canSend)
-                    .accessibilityIdentifier("journal.sendFromKeyboard")
-            }
+        .onAppear {
+            if inSession { focused = true }
         }
-        .onChange(of: model.view.journalPhase) { _, phase in
+        .onChange(of: timer.view.journalPhase) { _, phase in
             if phase != nil { focused = true }
         }
         .onChange(of: inSession) { _, inSession in
@@ -70,14 +140,14 @@ struct JournalComposer: View {
     }
 
     private var editor: some View {
-        TextEditor(text: $draft.body)
+        TextEditor(text: $composer.draft.body)
             .focused($focused)
             .disabled(!inSession)
             .scrollContentBackground(.hidden)
             .accessibilityLabel("ジャーナル記入の本文")
             .accessibilityIdentifier("journal.body")
             .overlay(alignment: .topLeading) {
-                if draft.body.isEmpty {
+                if composer.draft.body.isEmpty {
                     Text(inSession ? "やったこと・次にやること・感想など" : "セッションを始めると書けます")
                         .foregroundStyle(.tertiary)
                         .padding(.top, 8)
@@ -87,7 +157,7 @@ struct JournalComposer: View {
                 }
             }
             .padding(8)
-            .frame(minHeight: 140)
+            .frame(minHeight: 200)
             .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
@@ -96,22 +166,27 @@ struct JournalComposer: View {
                         style: StrokeStyle(lineWidth: inJournalPhase ? 2 : 1, dash: inSession ? [] : [4, 3]))
             }
     }
+}
 
-    private func submit() {
-        guard canSend, let session = model.view.writableSession else { return }
-        sending = true
-        // 送っている間も続けて書けるよう、先に空にする
-        let submission = draft.submit(tags: [], in: session, newId: newEntryId)
-        Task {
-            if await !model.write(submission) { draft.failed(submission, in: session) }
-            sending = false
-        }
-    }
+/// シートの上に出す、いまのフェーズと残り時間（ジャーナルの1分のうち、あとどれだけ書けるか）
+private struct PhaseLine: View {
+    let state: UnendedTimerState
 
-    private func resend(_ id: JournalEntryId) {
-        guard let session = model.view.writableSession, let submission = draft.resend(id, in: session) else { return }
-        Task {
-            if await model.write(submission) { draft.resent(id) } else { draft.resendFailed(id) }
+    var body: some View {
+        let style = PhaseStyle.of(state)
+        HStack(spacing: 6) {
+            Image(systemName: style.symbol)
+                .accessibilityHidden(true)
+            Text(stateNameOf(state.kind))
+                .accessibilityIdentifier("journal.phase")
+            if let inPhase = state.inPhase {
+                Text(countdownTextOf(remainingSeconds: inPhase.remainingSeconds))
+                    .monospacedDigit()
+                    .accessibilityLabel(countdownAccessibilityTextOf(remainingSeconds: inPhase.remainingSeconds))
+            }
         }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(style.color)
+        .accessibilityElement(children: .contain)
     }
 }

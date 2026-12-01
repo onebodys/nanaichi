@@ -40,15 +40,19 @@ struct TimerPane: View {
 }
 
 /// タイマーの配置（Web の timer-panel.tsx の `TimerLayout`）。`full` は円と大きな数字を出し、
-/// `compact` は ToDo の一覧の上に置くため、円を出さずに数字を小さくする（ADR 0027）
+/// `compact` は ToDo の一覧の上に置くため、円を出さずに数字を小さくする（ADR 0027）。
+/// `phone` は iPhone と iPad のホーム。スクロールせずに画面の高さに収めるため、円をほかの部品が取った残りの高さに
+/// 合わせて縮め、主な操作を大きく1つ、ほかの操作を同じ形の小さいボタンで横に並べる（Issue #121）
 enum TimerLayout {
     case full
     case compact
+    case phone
 
     fileprivate var spacing: CGFloat {
         switch self {
         case .full: 20
         case .compact: 12
+        case .phone: 16
         }
     }
 
@@ -56,24 +60,28 @@ enum TimerLayout {
         switch self {
         case .full: 32
         case .compact: 20
+        case .phone: 16
         }
     }
 
     /// 簡略のときは中身の高さだけを取り、残りを ToDo の一覧に回す
     fileprivate var maxHeight: CGFloat? {
         switch self {
-        case .full: .infinity
+        case .full, .phone: .infinity
         case .compact: nil
         }
     }
 
     fileprivate var countdownSize: CGFloat {
         switch self {
-        case .full: 76
+        case .full, .phone: 76
         case .compact: 52
         }
     }
 }
+
+/// iPhone の操作のボタンを並べる幅の上限。iPad で画面の幅いっぱいに広げない
+private let phoneControlsMaxWidth: CGFloat = 440
 
 extension EnvironmentValues {
     @Entry fileprivate var timerLayout = TimerLayout.full
@@ -115,18 +123,27 @@ private struct NoSessionView: View {
 struct StartButton: View {
     let title: String
     let model: TimerModel
+    @Environment(\.timerLayout) private var layout
 
     var body: some View {
-        Button(action: model.start) {
-            Label(title, systemImage: startSymbol).frame(minWidth: 160)
+        switch layout {
+        case .full, .compact:
+            button { Label(title, systemImage: startSymbol).frame(minWidth: 160) }
+        case .phone:
+            button { Label(title, systemImage: startSymbol).phoneOperationLabel(main: true) }
+                .frame(maxWidth: phoneControlsMaxWidth)
         }
-        .operationLabelStyle()
-        .buttonStyle(.borderedProminent)
-        .controlSize(.extraLarge)
-        .tint(PhaseStyle.focus.color)
-        .disabled(!model.canStart)
-        .shortcutHelp("セッションを開始（⌘N）")
-        .accessibilityIdentifier("timer.start")
+    }
+
+    private func button(_ label: () -> some View) -> some View {
+        Button(action: model.start, label: label)
+            .operationLabelStyle()
+            .buttonStyle(.borderedProminent)
+            .controlSize(.extraLarge)
+            .tint(PhaseStyle.focus.color)
+            .disabled(!model.canStart)
+            .shortcutHelp("セッションを開始（⌘N）")
+            .accessibilityIdentifier("timer.start")
     }
 }
 
@@ -245,7 +262,7 @@ private struct Dial<Content: View>: View {
 
     var body: some View {
         switch layout {
-        case .full: dial
+        case .full, .phone: dial
         case .compact: VStack(spacing: 4) { content }
         }
     }
@@ -264,8 +281,23 @@ private struct Dial<Content: View>: View {
                 .animation(.linear(duration: 0.25), value: ratio)
             VStack(spacing: 6) { content }
         }
-        .frame(width: size, height: size)
+        .modifier(DialFrame(size: size, fitsRemainingHeight: layout == .phone))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// 円の大きさ。iPhone では、縦に並ぶほかの部品が取った残りの高さまで縮める（いちばん小さい iPhone SE でも
+/// スクロールせずに収める、Issue #121）。ほかは決まった大きさにする
+private struct DialFrame: ViewModifier {
+    let size: CGFloat
+    let fitsRemainingHeight: Bool
+
+    func body(content: Content) -> some View {
+        if fitsRemainingHeight {
+            content.aspectRatio(1, contentMode: .fit).frame(maxWidth: size, maxHeight: size)
+        } else {
+            content.frame(width: size, height: size)
+        }
     }
 }
 
@@ -279,6 +311,9 @@ private struct Countdown: View {
         Text(countdownTextOf(remainingSeconds: remainingSeconds))
             .font(.system(size: layout.countdownSize, weight: .light, design: .rounded))
             .monospacedDigit()
+            // iPhone で円が縮んだら、数字も円に収まるまで縮める
+            .lineLimit(layout == .phone ? 1 : nil)
+            .minimumScaleFactor(layout == .phone ? 0.5 : 1)
             .foregroundStyle(dimmed ? .secondary : .primary)
             .contentTransition(.numericText(countsDown: true))
             .accessibilityLabel(countdownAccessibilityTextOf(remainingSeconds: remainingSeconds))
@@ -288,6 +323,7 @@ private struct Countdown: View {
 
 private struct Caption: View {
     let text: String
+    @Environment(\.timerLayout) private var layout
 
     init(_ text: String) { self.text = text }
 
@@ -296,6 +332,10 @@ private struct Caption: View {
             .font(.callout)
             .foregroundStyle(.secondary)
             .monospacedDigit()
+            // iPhone では円の縁に掛からないよう、1行で円の内側に収まるまで縮める
+            .lineLimit(layout == .phone ? 1 : nil)
+            .minimumScaleFactor(layout == .phone ? 0.7 : 1)
+            .padding(.horizontal, layout == .phone ? 24 : 0)
             .accessibilityIdentifier("timer.caption")
     }
 }
@@ -349,7 +389,8 @@ private struct SegmentBar: View {
 }
 
 /// その状態でできる操作のボタン。主な操作を目立たせ、終了は文字だけで最後に置く（`operationButtonsOf`）。
-/// メニューバーのパネルにも同じ並びで出す。識別子の頭に `identifierPrefix` を付け、メインのウィンドウのボタンと見分ける
+/// メニューバーのパネルにも同じ並びで出す。識別子の頭に `identifierPrefix` を付け、メインのウィンドウのボタンと見分ける。
+/// iPhone では `PhoneOperationButtons` の形にする
 struct OperationButtons: View {
     let model: TimerModel
     /// 操作を当てるセッション。ボタンを描いたときに出しているもの
@@ -357,19 +398,26 @@ struct OperationButtons: View {
     let state: UnendedTimerState
     let operations: [SessionOperationKind]
     let identifierPrefix: String
+    @Environment(\.timerLayout) private var layout
 
     var body: some View {
         let buttons = operationButtonsOf(operations)
-        // 横に並びきらない幅（iPhone）では、主な操作を1行目に、ほかの操作を2行目に置く
-        ViewThatFits(in: .horizontal) {
-            row(buttons)
-            VStack(spacing: 10) {
-                row(buttons.filter { $0.emphasis == .primary })
-                row(buttons.filter { $0.emphasis != .primary })
+        switch layout {
+        case .full, .compact:
+            // 横に並びきらない幅では、主な操作を1行目に、ほかの操作を2行目に置く
+            ViewThatFits(in: .horizontal) {
+                row(buttons)
+                VStack(spacing: 10) {
+                    row(buttons.filter { $0.emphasis == .primary })
+                    row(buttons.filter { $0.emphasis != .primary })
+                }
             }
+            .controlSize(.large)
+            .operationLabelStyle()
+        case .phone:
+            PhoneOperationButtons(
+                model: model, session: session, state: state, buttons: buttons, identifierPrefix: identifierPrefix)
         }
-        .controlSize(.large)
-        .operationLabelStyle()
     }
 
     private func row(_ buttons: [OperationButton]) -> some View {
@@ -396,7 +444,7 @@ private struct OperationButtonView: View {
         Group {
             switch button.emphasis {
             case .primary:
-                switch primaryColorOf(button.kind) {
+                switch operationColorOf(button.kind, state) {
                 case .phase(let color):
                     Button(action: action) { Label(title, systemImage: symbol).frame(minWidth: 120) }
                         .buttonStyle(.borderedProminent)
@@ -418,26 +466,79 @@ private struct OperationButtonView: View {
         .shortcutHelp("\(title)（\(shortcutTextOf(button.kind))）")
         .accessibilityIdentifier("\(identifierPrefix)operation.\(button.kind.rawValue)")
     }
+}
 
-    /// 主な操作の色。集中の再開始は集中、休憩スキップは休憩の色、それ以外はいまのフェーズ（切り替え待ちなら、
-    /// これから始まるフェーズ）の色。一時停止などを主にするときは色をつけず、塗りつぶさないボタンにする
-    /// （`.primary` で塗ると、地と文字が同じ色になって読めない）
-    private func primaryColorOf(_ kind: SessionOperationKind) -> PrimaryColor {
-        switch kind {
-        case .restartFocus: .phase(PhaseStyle.focus.color)
-        case .skipBreak: .phase(PhaseStyle.breakTime.color)
-        case .resume, .advance: .phase(PhaseStyle.of(state).color)
-        case .pause, .abort, .end: .neutral
+/// iPhone の操作のボタン（Issue #121）。主な操作を大きく1つ置き、ほかの操作（中断・終了など）は同じ形の小さいボタンにして
+/// その下に横に並べる。主な操作が2つある（一時停止中の休憩の再開と休憩スキップ）ときは、先のものだけを大きくする。
+/// どのボタンもアイコンとラベルを並べる（Issue #122）
+private struct PhoneOperationButtons: View {
+    let model: TimerModel
+    let session: SessionId
+    let state: UnendedTimerState
+    let buttons: [OperationButton]
+    let identifierPrefix: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let main = buttons.first {
+                switch operationColorOf(main.kind, state) {
+                case .phase(let color):
+                    button(main, isMain: true).buttonStyle(.borderedProminent).tint(color)
+                case .neutral:
+                    button(main, isMain: true).buttonStyle(.bordered)
+                }
+            }
+            HStack(spacing: 10) {
+                ForEach(buttons.dropFirst(), id: \.kind) { other in
+                    button(other, isMain: false).buttonStyle(.bordered).foregroundStyle(.primary)
+                }
+            }
         }
+        .controlSize(.large)
+        .labelStyle(.titleAndIcon)
+        .frame(maxWidth: phoneControlsMaxWidth)
     }
 
-    private enum PrimaryColor {
-        case phase(Color)
-        case neutral
+    private func button(_ button: OperationButton, isMain: Bool) -> some View {
+        Button {
+            model.operate(button.kind, session: session)
+        } label: {
+            Label(operationButtonTextOf(button.kind, state), systemImage: operationSymbolOf(button.kind))
+                .phoneOperationLabel(main: isMain)
+        }
+        .disabled(model.pending)
+        .accessibilityIdentifier("\(identifierPrefix)operation.\(button.kind.rawValue)")
     }
 }
 
+/// 主な操作の色。集中の再開始は集中、休憩スキップは休憩の色、それ以外はいまのフェーズ（切り替え待ちなら、
+/// これから始まるフェーズ）の色。一時停止などを主にするときは色をつけず、塗りつぶさないボタンにする
+/// （`.primary` で塗ると、地と文字が同じ色になって読めない）
+private func operationColorOf(_ kind: SessionOperationKind, _ state: UnendedTimerState) -> PrimaryColor {
+    switch kind {
+    case .restartFocus: .phase(PhaseStyle.focus.color)
+    case .skipBreak: .phase(PhaseStyle.breakTime.color)
+    case .resume, .advance: .phase(PhaseStyle.of(state).color)
+    case .pause, .abort, .end: .neutral
+    }
+}
+
+private enum PrimaryColor {
+    case phase(Color)
+    case neutral
+}
+
 extension View {
+    /// iPhone の操作のボタンの文言。ボタンの幅いっぱいに置き、折り返さずに、入りきらなければ字を縮める。
+    /// 主な操作（開始・再開・一時停止など）は字を大きくし、ほかの操作のボタンより高くする（Issue #121）
+    fileprivate func phoneOperationLabel(main: Bool) -> some View {
+        lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .font(main ? .title3.weight(.semibold) : .body)
+            .padding(.vertical, main ? 6 : 0)
+            .frame(maxWidth: .infinity)
+    }
+
     /// 操作のボタンの見せ方。iPhone と iPad はアイコンと文言を並べ、Watch のアイコンだけのボタンと結びつけて覚えてもらう
     /// （Issue #122）。Mac は文言だけのまま
     @ViewBuilder
