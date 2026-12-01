@@ -101,15 +101,25 @@ public struct JournalDraft: Hashable, Sendable {
     }
 
     /// 入力欄の本文
-    public var body: String
+    public var body: String {
+        // 空にしたら、送れなかった記入を戻した本文はもう入っていない
+        didSet { if body.isEmpty { holdsReturnedText = false } }
+    }
     var origin: Origin
     public private(set) var unsent: [UnsentEntry]
+    /// 入力欄に、送れなかった記入の本文が入っている（送れずに戻ったものか、帯から戻したもの）。
+    /// 書き足したり書き換えたりしても、送るか入力欄を空にするまで続く
+    private(set) var holdsReturnedText: Bool
 
     public init() {
         body = ""
         origin = .typed
         unsent = []
+        holdsReturnedText = false
     }
+
+    /// 送れずに残っている記入があるか。帯の記入か、入力欄に戻した送れなかった記入（iPhone の鉛筆のボタンの赤い点、Issue #121）
+    public var hasUnsent: Bool { !unsent.isEmpty || holdsReturnedText }
 
     /// 入力欄の本文を `session` に送る記入にし、入力欄を空にする。
     /// 入力欄に戻した記入を、送ろうとしたのと同じセッションで本文もタグも変えずに送るなら、その ID を使う
@@ -134,6 +144,7 @@ public struct JournalDraft: Hashable, Sendable {
         if body.isEmpty {
             body = submission.body
             origin = .returned(submission, session: session)
+            holdsReturnedText = true
         } else {
             unsent.append(.unsent(submission, session: session))
         }
@@ -171,6 +182,7 @@ public struct JournalDraft: Hashable, Sendable {
             body = "\(entry.submission.body)\n\(body)"
             origin = .typed
         }
+        holdsReturnedText = true
     }
 
     /// 帯の記入を捨てる（実は保存できていたときのため）
