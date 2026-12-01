@@ -25,6 +25,14 @@ final class JournalComposer {
         session != nil && !sending && !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// 送れずに残っている記入があるか。帯の記入か、送れずに入力欄へ戻した本文（直前の送信が失敗し、本文が残っている）
+    var hasUnsent: Bool {
+        !draft.unsent.isEmpty || (timer.writeErrorMessage != nil && !draft.body.isEmpty)
+    }
+
+    /// 記入のシートを開けるか。セッションの外でも、帯の記入や入力欄の本文が残っていれば、開いて見られるようにする
+    var canOpen: Bool { session != nil || !draft.unsent.isEmpty || !draft.body.isEmpty }
+
     func submit() {
         guard canSend, let session else { return }
         sending = true
@@ -44,9 +52,9 @@ final class JournalComposer {
     }
 }
 
-/// ツールバーの鉛筆のボタン。記入のシートを開く。セッション中か、送れなかった記入が残っていれば押せる
-/// （セッションの外でも、帯の記入をコピーしたり捨てたりできるように）。ジャーナルのフェーズのあいだはジャーナルの色にする。
-/// 送れなかった記入があれば赤い点を付け、シートを閉じている間に送れなかったときも気づけるようにする
+/// ツールバーの鉛筆のボタン。記入のシートを開く（`JournalComposer.canOpen`。セッションの外でも、帯の記入をコピーしたり
+/// 捨てたりできるように）。ジャーナルのフェーズのあいだはジャーナルの色にする。送れずに残っている記入があれば赤い点を付け、
+/// シートを閉じている間に送れなかったときも気づけるようにする
 struct JournalButton: View {
     let composer: JournalComposer
     let inJournalPhase: Bool
@@ -59,7 +67,7 @@ struct JournalButton: View {
             } icon: {
                 Image(systemName: PhaseStyle.journal.symbol)
                     .overlay(alignment: .topTrailing) {
-                        if !composer.draft.unsent.isEmpty {
+                        if composer.hasUnsent {
                             Circle().fill(.red).frame(width: 8, height: 8).offset(x: 3, y: -3)
                         }
                     }
@@ -68,8 +76,8 @@ struct JournalButton: View {
         // ツールバーは既定の見た目のボタンをアイコンだけに置き換え、赤い点を落とすので、ボタンの見た目をそのまま出させる
         .buttonStyle(.borderless)
         .tint(inJournalPhase ? PhaseStyle.journal.color : nil)
-        .disabled(composer.session == nil && composer.draft.unsent.isEmpty)
-        .accessibilityValue(composer.draft.unsent.isEmpty ? "" : "送れなかった記入 \(composer.draft.unsent.count)件")
+        .disabled(!composer.canOpen)
+        .accessibilityValue(composer.hasUnsent ? "送れなかった記入あり" : "")
         .accessibilityIdentifier("toolbar.journal")
     }
 }

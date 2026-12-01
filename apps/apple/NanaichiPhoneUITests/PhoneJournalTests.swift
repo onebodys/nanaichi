@@ -131,7 +131,7 @@ final class PhoneJournalTests: XCTestCase {
 
         // シートを閉じても、送れなかった記入があることが鉛筆のボタンでわかる。開き直すと帯と書きかけの本文が残っている
         closeJournal(app)
-        XCTAssertEqual(app.buttons["toolbar.journal"].value as? String, "送れなかった記入 2件", "鉛筆のボタンで送れなかった記入に気づけない")
+        XCTAssertEqual(app.buttons["toolbar.journal"].value as? String, "送れなかった記入あり", "鉛筆のボタンで送れなかった記入に気づけない")
         attachScreenshot(named: "12b-送れなかった記入があるときの鉛筆のボタン")
         openJournal(app)
         waitForUnsent(app, ["A", "B"])
@@ -158,6 +158,10 @@ final class PhoneJournalTests: XCTestCase {
         waitForInput(app, toRead: "A")
         XCTAssertTrue(app.staticTexts["journal.error"].exists, "送れなかった文言が出ない")
         XCTAssertFalse(app.otherElements["journal.unsent"].exists, "書き足していないのに帯が出る")
+        // 入力欄に戻した本文も、シートを閉じると鉛筆のボタンで気づける
+        closeJournal(app)
+        XCTAssertEqual(app.buttons["toolbar.journal"].value as? String, "送れなかった記入あり", "入力欄に戻した記入に鉛筆のボタンで気づけない")
+        openJournal(app)
 
         send(app)
         type("B", into: body, toRead: "B")
