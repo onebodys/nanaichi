@@ -15,9 +15,16 @@ const capture = async (app: App, name: string) => {
   await copyFile(path, `${SCREENSHOT_DIR}/${name}.png`);
 };
 
+/**
+ * 記入のシートのツールバーのボタン（`journal.send`・`journal.close`）。CI のシミュレーターでは、ツールバーの項目と中のボタンが
+ * 同じ識別子で2つ出て識別子だけでは1つに決まらないので、ボタンの名前で探す
+ */
+const sheetButton = (screen: Screen, name: "送信" | "閉じる") =>
+  screen.getByRole("button", { name });
+
 /** ジャーナルに入って自動で開いた記入のシートを、書かずに閉じる */
 const closeJournalSheet = async (screen: Screen) => {
-  const close = screen.getByTestId("journal.close");
+  const close = sheetButton(screen, "閉じる");
   await expect(close).toBeVisible({ timeout: phaseTimeout(7) });
   await close.tap();
   await expect(close).toBeHidden();
@@ -53,9 +60,9 @@ test(
     await body.fill("1セット目の振り返り");
     await expect(body).toHaveValue("1セット目の振り返り");
     await capture(app, "04-ジャーナルを書いている");
-    await screen.getByTestId("journal.send").tap();
+    await sheetButton(screen, "送信").tap();
     await expect(body).toHaveValue("");
-    await screen.getByTestId("journal.close").tap();
+    await sheetButton(screen, "閉じる").tap();
     await expect(body).toBeHidden();
     const advance = screen.getByTestId("operation.Advance");
     await expect(advance).toBeVisible({ timeout: phaseTimeout(1) });
