@@ -1,7 +1,7 @@
 #!/bin/sh
 # Apple のアプリの XCUITest を走らせ、撮った画面を書き出す（ADR 0028、ADR 0031）。
 #
-#   sh scripts/ui-test.sh          Mac のアプリ。.uitest/screenshots/<名前>.png に書き出す。Mac は凍結中で流さない（ADR 0034）
+#   sh scripts/ui-test.sh          Mac のアプリ。.uitest/screenshots/<名前>.png に書き出す。Mac は凍結中で流さない（ADR 0035）
 #   sh scripts/ui-test.sh iphone   iPhone のアプリを iOS のシミュレーターで。.uitest-iphone/screenshots/<名前>.png に書き出す
 #   sh scripts/ui-test.sh watch    Watch のアプリを watchOS のシミュレーターで。.uitest-watch/screenshots/<名前>.png に書き出す
 #

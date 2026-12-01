@@ -2,7 +2,7 @@
 
 ADR 0015 で、Apple の端末は Swift・SwiftUI で作ると決めた。そのとき最初に作るとしたのは iPhone + Apple Watch だったが、Mac から作る（Issue #122）。ネイティブアプリも Web と同じく、ログインしていなければこの端末の記録先で、ログインしていればアカウントの記録先で動く（ADR 0019）。機能は Web にあるものをすべて入れる。画面の基本の構成は Web と同じにし、細部はそれぞれのプラットフォームのデザインガイドライン（Human Interface Guidelines）に合わせる。
 
-追記（2026-12-01）: Mac のアプリは当面凍結した（ADR 0034）。機能を足さず、UI テストも流さず、CI ではビルドできることだけを確かめる。ログイン、この端末の記録先、Bearer トークンでのつなぎ方は、iPhone と Watch がそのまま使う。
+追記（2026-12-01）: Mac のアプリは当面凍結した（ADR 0035）。機能を足さず、UI テストも流さず、CI ではビルドできることだけを確かめる。ログイン、この端末の記録先、Bearer トークンでのつなぎ方は、iPhone と Watch がそのまま使う。
 
 ## Mac から作る
 
@@ -30,7 +30,7 @@ ADR 0015 で、Apple の端末は Swift・SwiftUI で作ると決めた。その
 
 ## Mac は XCUITest で確かめ、iPhone から e2e を使う
 
-- Web の E2E に使っている e2e（tester-army/e2e）は、Web と iOS / Android のシミュレーター・実機には対応しているが、macOS のネイティブアプリには対応していない。Mac の画面の確かめとスクリーンショットは XCUITest で行い、CI の macOS のランナーで走らせる。凍結中は流さない（ADR 0034）。
+- Web の E2E に使っている e2e（tester-army/e2e）は、Web と iOS / Android のシミュレーター・実機には対応しているが、macOS のネイティブアプリには対応していない。Mac の画面の確かめとスクリーンショットは XCUITest で行い、CI の macOS のランナーで走らせる。凍結中は流さない（ADR 0035）。
 - アプリは最初から SwiftUI の multiplatform ターゲットにする。iPhone / iPad を作るときには、iOS のシミュレーターの上で e2e（`@e2e-dev/mobile`）をそのまま使う。
 - ドメインとワークフローは Swift Package にして、`swift test` で確かめる。テスト名は Web と同じく日本語で、GLOSSARY の用語を使った場面として書く。
 
@@ -41,7 +41,7 @@ ADR 0015 で、Apple の端末は Swift・SwiftUI で作ると決めた。その
 ## Consequences
 
 - ADR 0015 の「最初に作るのは iPhone + Apple Watch」と作る順番は、この ADR で置き換える。
-- Mac のアプリは当面凍結した（ADR 0034）。「機能は Web にあるものをすべて入れる」も、凍結中は進めない。
+- Mac のアプリは当面凍結した（ADR 0035）。「機能は Web にあるものをすべて入れる」も、凍結中は進めない。
 - iPhone と Watch は、Web にあるものをすべては入れず、タイマーとジャーナルに絞る（ADR 0031）。配布の方法も、iPhone を作るときではなく、そのあとに決める。
 - ADR 0019 のこの端末の記録先は、Web では IndexedDB に、ネイティブでは SQLite に置く。Web とネイティブのこの端末の記録は別のもので、互いに同期しない。どちらもログインして取り込めばアカウントにまとまる（ADR 0020）。
 - サーバーは Cookie と Bearer トークンの2つの認証を受けるようになる。Web の Cookie の流れは変えない。

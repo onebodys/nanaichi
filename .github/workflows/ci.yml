@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   # labeled: PR に ui-test のラベルを付けたら、iPhone と Watch のアプリの UI テストを走らせる（apple-ui）。
-  # Mac のアプリは凍結中で、UI テストを流さない（ADR 0034）
+  # Mac のアプリは凍結中で、UI テストを流さない（ADR 0035）
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   # iPhone と Watch のアプリの UI テストを手で走らせる（Actions の画面の Run workflow）
@@ -146,7 +146,7 @@ jobs:
         run: node scripts/mutation-summary.ts .mutator/agent.json >> "$GITHUB_STEP_SUMMARY"
 
   # Apple のネイティブアプリ（apps/apple、ADR 0028）。ドメインがゴールデンケースで TS と一致することと、
-  # 凍結中の Mac のアプリがビルドできること（ADR 0034）を確かめる。
+  # 凍結中の Mac のアプリがビルドできること（ADR 0035）を確かめる。
   # macOS のランナーは Linux より遅く高いので、Swift のコードかゴールデンケースが変わったときだけ走らせる
   apple:
     needs: changes
@@ -165,7 +165,7 @@ jobs:
       - working-directory: apps/apple/NanaichiKit
         run: swift test
       # Mac のアプリは凍結中で UI テストを流さないので、NanaichiKit を変えて壊れたことにだけ気づけるよう、
-      # ビルドできるかを確かめる（ADR 0034）。署名はしない
+      # ビルドできるかを確かめる（ADR 0035）。署名はしない
       - run: brew install xcodegen
       - name: Mac のアプリのビルド
         working-directory: apps/apple
@@ -175,7 +175,7 @@ jobs:
 
   # iPhone と Watch のアプリの画面を XCUITest で動かし、撮った画面を PR にコメントする（Web の E2E と同じ形）。
   # 手で走らせたときか、PR に ui-test のラベルがあるときだけ（changes の ui）。
-  # Mac のアプリは凍結中なので流さない（ADR 0034。ビルドだけを apple ジョブで確かめる）
+  # Mac のアプリは凍結中なので流さない（ADR 0035。ビルドだけを apple ジョブで確かめる）
   apple-ui:
     needs: changes
     if: needs.changes.outputs.ui == 'true'

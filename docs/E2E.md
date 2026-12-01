@@ -159,11 +159,11 @@ pnpm dev:portless                            # → https://<ブランチ名>.nan
 `screen` と `expect` だけの決定的なテストを書く。AI ステップが必要になったら、モデルとその認証を
 `e2e.config.ts` の `agents` に足す（スキルの `references/setup.md`）。
 
-## Apple のアプリの画面を確かめる（ADR 0028、ADR 0031、ADR 0034）
+## Apple のアプリの画面を確かめる（ADR 0028、ADR 0031、ADR 0035）
 
 iPhone のアプリ（`apps/apple/NanaichiPhone`）と Watch のアプリ（`apps/apple/NanaichiWatch`）の画面は、XCUITest でシミュレーターの上で確かめる（e2e の `@e2e-dev/mobile` はまだ入れていない）。
 
-Mac のアプリ（`apps/apple/Nanaichi`）は当面凍結していて（ADR 0034）、UI テストは手元でも CI でも流さない。CI の `apple` ジョブが、`swift test` に続けて Mac のアプリをビルドできるかだけを確かめる（署名なし）。手元で同じことを確かめるなら、`apps/apple` で `xcodegen generate` のあと `xcodebuild build -project Nanaichi.xcodeproj -scheme Nanaichi -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO`。Mac の UI テストのコードと `sh apps/apple/scripts/ui-test.sh mac` は、再開するときのために残している。
+Mac のアプリ（`apps/apple/Nanaichi`）は当面凍結していて（ADR 0035）、UI テストは手元でも CI でも流さない。CI の `apple` ジョブが、`swift test` に続けて Mac のアプリをビルドできるかだけを確かめる（署名なし）。手元で同じことを確かめるなら、`apps/apple` で `xcodegen generate` のあと `xcodebuild build -project Nanaichi.xcodeproj -scheme Nanaichi -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO`。Mac の UI テストのコードと `sh apps/apple/scripts/ui-test.sh mac` は、再開するときのために残している。
 
 - `sh apps/apple/scripts/ui-test.sh iphone` で、`apps/apple/project.yml` から Xcode のプロジェクトを作り直し、iPhone のアプリの XCUITest を、入っている iPhone のシミュレーターのうちいちばん新しい OS のもの（`IPHONE_SIMULATOR` で名前を選べる）で走らせる。XcodeGen（`brew install xcodegen`）と Xcode が要る。Xcode は `DEVELOPER_DIR` か `xcode-select` のものを使う。iOS のシミュレーターがなければ `xcodebuild -downloadPlatform iOS` で入れる
 - 2つ目の引数で流すテストを絞れる。`sh apps/apple/scripts/ui-test.sh iphone PhoneTimerTests/testOneRoundOnTheDeviceRecordStore` ならそのテストだけ、`sh apps/apple/scripts/ui-test.sh iphone PhoneTimerTests` ならそのクラスのテストだけを流す（`xcodebuild test -only-testing:<テストのターゲット>/<指定>`。Watch も同じ）。合うテストが1つもなければ失敗にする。**手元では関係するテストだけを流し、全部は CI（PR の `ui-test` ラベル）で確かめる**。iPhone の全部は1回で6〜9分かかる
