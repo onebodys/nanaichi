@@ -106,10 +106,18 @@ const newStore = () => {
       sessions.push(session);
       open = session;
     },
-    appendSessionOperation: (_id: SessionId, operation: RecordedSessionEvent<SessionOperation>) => {
+    // 再送を見分けられるよう、閉じたあとも探せる記録にも足す
+    appendSessionOperation: (id: SessionId, operation: RecordedSessionEvent<SessionOperation>) => {
       changed();
-      if (open !== undefined) {
-        open = { ...open, events: [...open.events, operation] };
+      const index = sessions.findIndex((session) => session.id === id);
+      const recorded = sessions[index];
+      if (recorded === undefined) {
+        return;
+      }
+      const appended: Session = { ...recorded, events: [...recorded.events, operation] };
+      sessions[index] = appended;
+      if (open?.id === id) {
+        open = appended;
       }
     },
     // 時刻の順。同じ時刻なら足した順（SQLite の `ORDER BY changed_at, rowid`）
@@ -247,6 +255,17 @@ describe("セッションへの操作", () => {
 
     expect(Result.isFailure(result) && result.error.kind).toBe("NoSessionInProgress");
   });
+
+  test("操作するセッションを添えない前の版のアプリの操作は、いま開いているセッションに当てる", () => {
+    const store = startedStore();
+
+    const result = operateSessionCommand(store)({ id: uuid(2), kind: "Pause" }, later(5));
+
+    expect(Result.unwrap(result).value).toMatchObject({
+      kind: "Session",
+      session: { id: sessionId, events: [{ kind: "Start" }, { kind: "Pause", id: uuid(2) }] },
+    });
+  });
 });
 
 describe("ジャーナル記入", () => {
@@ -353,6 +372,20 @@ describe("フェーズの進め方", () => {
 });
 
 describe("操作イベントの再送", () => {
+  test("操作するセッションを添えない終了の再送には、閉じたセッションの終了の状態を返す", () => {
+    const store = startedStore();
+    const ended = operateSessionCommand(store)({ id: uuid(2), kind: "End" }, later(5));
+    expect(Result.isSuccess(ended)).toBe(true);
+
+    const result = operateSessionCommand(store)({ id: uuid(2), kind: "End" }, later(6));
+
+    expect(Result.unwrap(result).value).toMatchObject({
+      kind: "Session",
+      session: { id: sessionId, events: [{ kind: "Start" }, { kind: "End", id: uuid(2) }] },
+      state: { kind: "Ended" },
+    });
+  });
+
   test("記録済みの開始と同じ ID で別の操作が届くと、ID の衝突として失敗し、何も知らせない", () => {
     const store = startedStore();
 
