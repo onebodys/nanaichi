@@ -3,13 +3,14 @@ import XCTest
 /// iPhone のタイマーの画面が、どの状態でもスクロールせずに収まる（Issue #121）。
 ///
 /// いちばん小さい iPhone SE（`sh scripts/ui-test.sh iphone-se`）と iPhone 17 で流し、状態ごとに画面を撮る。
-/// 集中・切り替え待ちは時計を速めて待ち、ジャーナルと休憩は時計を遅くして開き直し、確かめる間に終わらないようにする
+/// 動いているフェーズ（集中・ジャーナル・休憩）は時計を遅くして確かめ、確かめる間に終わらないようにする。
+/// フェーズが終わるのを待つときだけ、時計を速めて開き直す。CI のランナーは操作にも画面を読むのにも時間がかかる
 final class PhoneLayoutTests: XCTestCase {
     private let database = "uitest-phone-layout.sqlite"
-    /// 時計を速めて待つときの速さ。集中は42秒、ジャーナルは6秒
+    /// フェーズが終わるのを待つときの速さ。集中は42秒、ジャーナルは6秒
     private let fast = 10.0
-    /// ジャーナルと休憩を確かめるときの速さ。ジャーナルは40秒、休憩は3分20秒
-    private let slow = 1.5
+    /// 動いているフェーズを確かめるときの速さ。集中は5分50秒、ジャーナルは50秒、休憩は4分10秒
+    private let slow = 1.2
     private var clock = ScaledClock(origin: 0, scale: 1)
 
     override func setUp() {
@@ -49,7 +50,7 @@ final class PhoneLayoutTests: XCTestCase {
     func testEveryStateFitsTheScreen() throws {
         // 1セット目は集中のあと（ジャーナルの前）とジャーナルのあとで止め、時計を遅くしてからジャーナルに入る。
         // 2セット目からは止めずに進め、休憩の前でだけ止める
-        clock = ScaledClock(origin: realNow(), scale: fast)
+        clock = ScaledClock(origin: realNow(), scale: slow)
         var app = application(resetting: true, manualAdvance: "FocusToJournal")
         launch(app, until: .appears(app.buttons["timer.start"], failure: "ホームが開かない"))
         assertFits(app, ["timer.start", "timer.countdown"], named: "L01-開始前")
@@ -58,18 +59,20 @@ final class PhoneLayoutTests: XCTestCase {
         tap(app.buttons["timer.start"], until: .reads(app, "timer.phase", "集中"), failsOn: timerError(app))
         allowNotificationsIfAsked()
         assertFits(app, inSession + ["timer.countdown"], named: "L02-集中")
-        assertSameShape(main: app.buttons["operation.Pause"], others: [app.buttons["operation.Abort"], app.buttons["operation.End"]])
 
         tap(
             app.buttons["operation.Pause"], until: .appears(app.staticTexts["timer.paused"], failure: "一時停止にならない"),
             failsOn: timerError(app))
         assertFits(app, inSession + ["timer.countdown", "timer.paused"], named: "L03-一時停止中")
+        assertSameShape(app, main: "operation.Resume", others: ["operation.Abort", "operation.End"])
 
-        // 中断できるのは集中の間だけなので、集中の時間が止まっている一時停止中のまま中断する（確かめている間に集中が終わらない）
         tap(app.buttons["operation.Abort"], until: .reads(app, "timer.phase", "待機"), failsOn: timerError(app))
         assertFits(app, inSession + ["timer.idle"], named: "L04-待機")
         tap(app.buttons["operation.RestartFocus"], until: .reads(app, "timer.phase", "集中"), failsOn: timerError(app))
 
+        app = relaunch(app, scale: fast, manualAdvance: "FocusToJournal") {
+            .reads($0, "timer.phase", "集中")
+        }
         waitFor(app, "timer.phase", toRead: "切り替え待ち", timeout: 7 * 60 / fast + 20)
         assertFits(app, inSession + ["timer.countdown"], named: "L05-切り替え待ち（ジャーナルの前）")
 
@@ -120,23 +123,32 @@ final class PhoneLayoutTests: XCTestCase {
     private let inSession = ["timer.phase", "timer.position", "timer.round", "timer.session"]
 
     /// 画面を撮り、識別子 `identifiers` の要素と、その場にある操作のボタンが、どれもナビゲーションバーの下から
-    /// 画面の下までに収まっている（スクロールしないと見えないものがない）ことを確かめる
+    /// 画面の下までに収まっている（スクロールしないと見えないものがない）ことを確かめる。刻みごとに描き直す画面では、
+    /// 要素を1つずつ探すたびに落ち着くのを待って時間がかかるので、画面の階層を一度に写してから読む
     @MainActor
     private func assertFits(
         _ app: XCUIApplication, _ identifiers: [String], named name: String, file: StaticString = #filePath,
         line: UInt = #line
     ) {
         attachScreenshot(named: name)
-        let screen = app.windows.firstMatch.frame
-        let top = app.navigationBars.firstMatch.frame.maxY
-        let operations = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "operation."))
-            .allElementsBoundByIndex
-        let elements = identifiers.map { app.descendants(matching: .any).matching(identifier: $0).firstMatch } + operations
-        for element in elements {
-            guard element.exists else {
-                XCTFail("\(name): \(element) が出ない", file: file, line: line)
+        guard let root = try? app.snapshot() else {
+            XCTFail("\(name): 画面の階層を写せない", file: file, line: line)
+            return
+        }
+        let elements = descendantsOf(root)
+        let screen = root.frame
+        let top = elements.first { $0.elementType == .navigationBar }?.frame.maxY ?? screen.minY
+        let operations = elements.filter { $0.elementType == .button && $0.identifier.hasPrefix("operation.") }
+        XCTAssertFalse(operations.isEmpty && identifiers.contains("timer.phase"), "\(name): 操作のボタンが出ない", file: file, line: line)
+        var checked = operations
+        for identifier in identifiers {
+            guard let element = elements.first(where: { $0.identifier == identifier }) else {
+                XCTFail("\(name): \(identifier) が出ない", file: file, line: line)
                 continue
             }
+            checked.append(element)
+        }
+        for element in checked {
             let frame = element.frame
             XCTAssertTrue(
                 frame.minY >= top && frame.maxY <= screen.maxY && frame.minX >= screen.minX && frame.maxX <= screen.maxX,
@@ -145,21 +157,38 @@ final class PhoneLayoutTests: XCTestCase {
         }
     }
 
-    /// 主な操作のボタンより小さく、ほかの操作のボタンはどれも同じ形
+    /// 識別子 `others` の操作のボタンがどれも同じ形で、主な操作のボタン `main` より小さい
     @MainActor
     private func assertSameShape(
-        main: XCUIElement, others: [XCUIElement], file: StaticString = #filePath, line: UInt = #line
+        _ app: XCUIApplication, main: String, others: [String], file: StaticString = #filePath, line: UInt = #line
     ) {
-        let sizes = others.map(\.frame.size)
-        for size in sizes.dropFirst() {
-            XCTAssertEqual(size.width, sizes[0].width, accuracy: 1, "ほかの操作のボタンの幅がそろわない: \(sizes)", file: file, line: line)
-            XCTAssertEqual(size.height, sizes[0].height, accuracy: 1, "ほかの操作のボタンの高さがそろわない: \(sizes)", file: file, line: line)
+        guard let root = try? app.snapshot() else {
+            XCTFail("画面の階層を写せない", file: file, line: line)
+            return
         }
-        for size in sizes {
-            XCTAssertLessThan(size.height, main.frame.height, "主な操作のボタンより大きい: \(size)", file: file, line: line)
-            XCTAssertLessThan(size.width, main.frame.width, "主な操作のボタンより大きい: \(size)", file: file, line: line)
+        let elements = descendantsOf(root)
+        func size(_ identifier: String) -> CGSize? { elements.first { $0.identifier == identifier }?.frame.size }
+        guard let mainSize = size(main) else {
+            XCTFail("\(main) が出ない", file: file, line: line)
+            return
+        }
+        let sizes = others.compactMap(size)
+        XCTAssertEqual(sizes.count, others.count, "ほかの操作のボタンが出ない: \(others)", file: file, line: line)
+        for other in sizes.dropFirst() {
+            XCTAssertEqual(other.width, sizes[0].width, accuracy: 1, "ほかの操作のボタンの幅がそろわない: \(sizes)", file: file, line: line)
+            XCTAssertEqual(other.height, sizes[0].height, accuracy: 1, "ほかの操作のボタンの高さがそろわない: \(sizes)", file: file, line: line)
+        }
+        for other in sizes {
+            XCTAssertLessThan(other.height, mainSize.height, "主な操作のボタンより大きい: \(other)", file: file, line: line)
+            XCTAssertLessThan(other.width, mainSize.width, "主な操作のボタンより大きい: \(other)", file: file, line: line)
         }
     }
+}
+
+/// 画面の階層の要素を、`element` 自身も含めてすべて並べる
+@MainActor
+private func descendantsOf(_ element: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
+    [element] + element.children.flatMap(descendantsOf)
 }
 
 /// 起動するアプリの時計（`NANAICHI_TIME_SCALE` と `NANAICHI_TIME_ORIGIN`、`AppClock.scaled`）。
