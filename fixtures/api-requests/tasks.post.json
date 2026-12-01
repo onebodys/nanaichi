@@ -2,9 +2,13 @@
   "endpoint": "POST /api/tasks",
   "requests": [
     {
-      "name": "タスクを作る（Web・iPhone・Mac）",
+      "name": "タスクを作る",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/tasks",
-      "body": { "id": "90efdb02-19aa-4397-93a1-8fa620bc1628", "title": "本を返す" }
+      "body": {
+        "id": "90efdb02-19aa-4397-93a1-8fa620bc1628",
+        "title": "本を返す"
+      }
     }
   ]
 }

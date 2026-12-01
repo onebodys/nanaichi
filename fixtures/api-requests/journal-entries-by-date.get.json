@@ -2,7 +2,8 @@
   "endpoint": "GET /api/journal-entries/by-date",
   "requests": [
     {
-      "name": "日とタイムゾーンを指定する（Web・iPhone・Mac）",
+      "name": "日とタイムゾーンを指定する",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/journal-entries/by-date?date=2026-11-30&timeZone=Asia%2FTokyo"
     }
   ]

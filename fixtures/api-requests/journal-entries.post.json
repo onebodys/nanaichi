@@ -3,11 +3,26 @@
   "requests": [
     {
       "name": "タグを添えない記入（タグに対応する前の Web）",
+      "apps": ["Web"],
       "path": "/api/journal-entries",
-      "body": { "id": "90c4ae31-43d5-401f-a4fd-e034f992ab90", "body": "読んだ本のメモ" }
+      "body": {
+        "id": "90c4ae31-43d5-401f-a4fd-e034f992ab90",
+        "body": "読んだ本のメモ"
+      }
     },
     {
-      "name": "タグを添えた記入（Web・iPhone・Watch 経由・Mac）",
+      "name": "タグのない記入",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/journal-entries",
+      "body": {
+        "id": "90c4ae31-43d5-401f-a4fd-e034f992ab90",
+        "body": "読んだ本のメモ",
+        "tags": []
+      }
+    },
+    {
+      "name": "タグのある記入",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/journal-entries",
       "body": {
         "id": "90c4ae31-43d5-401f-a4fd-e034f992ab90",

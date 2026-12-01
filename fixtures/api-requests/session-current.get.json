@@ -1,4 +1,10 @@
 {
   "endpoint": "GET /api/session/current",
-  "requests": [{ "name": "今の様子を読む（Web・iPhone・Mac）", "path": "/api/session/current" }]
+  "requests": [
+    {
+      "name": "今の様子を読む",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/current"
+    }
+  ]
 }

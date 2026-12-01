@@ -2,9 +2,22 @@
   "endpoint": "PATCH /api/journal-entries/:id",
   "requests": [
     {
-      "name": "本文とタグを書き直す（Web・iPhone・Mac）",
+      "name": "本文とタグを書き直す",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/journal-entries/90c4ae31-43d5-401f-a4fd-e034f992ab90",
-      "body": { "body": "読んだ本のメモを書き直した", "tags": ["読書", "仕事"] }
+      "body": {
+        "body": "読んだ本のメモを書き直した",
+        "tags": ["読書", "仕事"]
+      }
+    },
+    {
+      "name": "タグをすべて外す",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/journal-entries/90c4ae31-43d5-401f-a4fd-e034f992ab90",
+      "body": {
+        "body": "読んだ本のメモを書き直した",
+        "tags": []
+      }
     }
   ]
 }

@@ -2,7 +2,8 @@
   "endpoint": "PUT /api/settings/advance-mode",
   "requests": [
     {
-      "name": "フェーズの進め方を変える（Web・iPhone・Mac）",
+      "name": "フェーズの進め方を変える",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/settings/advance-mode",
       "body": {
         "FocusToJournal": "Manual",

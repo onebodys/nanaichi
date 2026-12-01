@@ -1,0 +1,22 @@
+{
+  "endpoint": "GET /api/ws",
+  "requests": [
+    {
+      "name": "同期の WebSocket（cookie と Origin で）",
+      "apps": ["Web"],
+      "path": "/api/ws",
+      "headers": {
+        "upgrade": "websocket",
+        "origin": "https://nanaichi.app"
+      }
+    },
+    {
+      "name": "同期の WebSocket（Bearer で、Origin なし）",
+      "apps": ["iPhone", "Mac"],
+      "path": "/api/ws",
+      "headers": {
+        "upgrade": "websocket"
+      }
+    }
+  ]
+}

@@ -2,7 +2,8 @@
   "endpoint": "POST /api/imports",
   "requests": [
     {
-      "name": "この端末の閉じたセッションの束を取り込む（Web・Mac）",
+      "name": "この端末の閉じたセッションの束を取り込む",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/imports",
       "body": {
         "sessions": [
@@ -34,9 +35,13 @@
                   "sessionId": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
                   "body": "端末で書いた",
                   "tags": ["読書"],
-                  "writtenAt": "2026-11-30T00:26:00.000Z",
-                  "updatedAt": "2026-11-30T00:26:00.000Z",
-                  "writtenDuring": { "kind": "Journal", "round": 1, "setNumber": 1 }
+                  "writtenAt": "2026-11-30T00:08:00.000Z",
+                  "updatedAt": "2026-11-30T00:08:00.000Z",
+                  "writtenDuring": {
+                    "kind": "Journal",
+                    "round": 1,
+                    "setNumber": 1
+                  }
                 }
               }
             ]
@@ -47,6 +52,191 @@
             "at": "2026-11-29T00:00:00.000Z",
             "mode": {
               "FocusToJournal": "Auto",
+              "JournalToFocus": "Auto",
+              "JournalToBreak": "Auto",
+              "BreakToFocus": "Auto"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "操作・記入の種類と終わり方がいろいろな束（進め方の変更なし）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/imports",
+      "body": {
+        "sessions": [
+          {
+            "version": 1,
+            "id": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
+            "events": [
+              {
+                "kind": "Start",
+                "id": "2f6ce4e4-27e4-4565-b1af-83db27f3e859",
+                "at": "2026-11-30T00:00:00.000Z"
+              },
+              {
+                "kind": "Pause",
+                "id": "a7d4494c-6ea1-4251-aa44-5dbf020485bc",
+                "at": "2026-11-30T00:03:00.000Z"
+              },
+              {
+                "kind": "Resume",
+                "id": "6de36e05-fb34-4242-b11c-3a8255b65e63",
+                "at": "2026-11-30T00:04:00.000Z"
+              },
+              {
+                "kind": "Abort",
+                "id": "cf355bc8-b192-4480-866f-54af7abc132f",
+                "at": "2026-11-30T00:05:00.000Z"
+              },
+              {
+                "kind": "RestartFocus",
+                "id": "835cd809-12ca-4356-b8cc-c27e6fe9cbdc",
+                "at": "2026-11-30T00:06:00.000Z"
+              },
+              {
+                "kind": "End",
+                "id": "07311b1e-b685-4804-824b-76a763a924e5",
+                "at": "2026-11-30T00:40:00.000Z"
+              }
+            ],
+            "closing": {
+              "kind": "Closed",
+              "endedAt": "2026-11-30T00:40:00.000Z",
+              "endedBy": "End"
+            },
+            "entries": [
+              {
+                "kind": "Written",
+                "entry": {
+                  "id": "db827578-a35a-4f02-829b-102e65937889",
+                  "sessionId": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
+                  "body": "端末で書いた",
+                  "tags": ["読書"],
+                  "writtenAt": "2026-11-30T00:02:00.000Z",
+                  "updatedAt": "2026-11-30T00:07:00.000Z",
+                  "writtenDuring": {
+                    "kind": "Focus",
+                    "round": 1,
+                    "setNumber": 1
+                  }
+                }
+              },
+              {
+                "kind": "Written",
+                "entry": {
+                  "id": "2197faf1-25e0-49b5-a8c4-a587fe6fed4b",
+                  "sessionId": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
+                  "body": "端末で書いた",
+                  "tags": [],
+                  "writtenAt": "2026-11-30T00:05:30.000Z",
+                  "updatedAt": "2026-11-30T00:05:30.000Z",
+                  "writtenDuring": {
+                    "kind": "Idle",
+                    "round": 1,
+                    "setNumber": 1
+                  }
+                }
+              },
+              {
+                "kind": "Written",
+                "entry": {
+                  "id": "e1b3d0a2-6f3c-4f7e-9a51-0c4d2b8e7f10",
+                  "sessionId": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
+                  "body": "端末で書いた",
+                  "tags": ["読書"],
+                  "writtenAt": "2026-11-30T00:33:00.000Z",
+                  "updatedAt": "2026-11-30T00:33:00.000Z",
+                  "writtenDuring": {
+                    "kind": "Break",
+                    "round": 1
+                  }
+                }
+              },
+              {
+                "kind": "Deleted",
+                "deleted": {
+                  "id": "5b0c9e8a-1d2f-4a3b-8c7d-6e5f4a3b2c1d",
+                  "deletedAt": "2026-11-30T00:12:00.000Z"
+                },
+                "sessionId": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
+                "writtenAt": "2026-11-30T00:10:00.000Z"
+              }
+            ]
+          },
+          {
+            "version": 1,
+            "id": "92a1dbb6-0248-41a7-8c30-8314dc6e8638",
+            "events": [
+              {
+                "kind": "Start",
+                "id": "9c8b7a6d-5e4f-4321-8a9b-0c1d2e3f4a5b",
+                "at": "2026-11-30T02:00:00.000Z"
+              }
+            ],
+            "closing": {
+              "kind": "Closed",
+              "endedAt": "2026-11-30T02:02:00.000Z",
+              "endedBy": "AutoEnd"
+            },
+            "entries": []
+          }
+        ],
+        "advanceModeChanges": []
+      }
+    },
+    {
+      "name": "手動の切り替わりのある進め方の変更を含む束",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/imports",
+      "body": {
+        "sessions": [
+          {
+            "version": 1,
+            "id": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
+            "events": [
+              {
+                "kind": "Start",
+                "id": "2f6ce4e4-27e4-4565-b1af-83db27f3e859",
+                "at": "2026-11-30T00:00:00.000Z"
+              },
+              {
+                "kind": "End",
+                "id": "07311b1e-b685-4804-824b-76a763a924e5",
+                "at": "2026-11-30T00:30:00.000Z"
+              }
+            ],
+            "closing": {
+              "kind": "Closed",
+              "endedAt": "2026-11-30T00:30:00.000Z",
+              "endedBy": "End"
+            },
+            "entries": [
+              {
+                "kind": "Written",
+                "entry": {
+                  "id": "db827578-a35a-4f02-829b-102e65937889",
+                  "sessionId": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
+                  "body": "端末で書いた",
+                  "tags": ["読書"],
+                  "writtenAt": "2026-11-30T00:08:00.000Z",
+                  "updatedAt": "2026-11-30T00:08:00.000Z",
+                  "writtenDuring": {
+                    "kind": "Journal",
+                    "round": 1,
+                    "setNumber": 1
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "advanceModeChanges": [
+          {
+            "at": "2026-11-29T00:00:00.000Z",
+            "mode": {
+              "FocusToJournal": "Manual",
               "JournalToFocus": "Auto",
               "JournalToBreak": "Auto",
               "BreakToFocus": "Auto"

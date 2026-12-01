@@ -1,4 +1,10 @@
 {
   "endpoint": "GET /api/settings/tasks",
-  "requests": [{ "name": "ToDo の設定を読む（Web・iPhone・Mac）", "path": "/api/settings/tasks" }]
+  "requests": [
+    {
+      "name": "ToDo の設定を読む",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/settings/tasks"
+    }
+  ]
 }

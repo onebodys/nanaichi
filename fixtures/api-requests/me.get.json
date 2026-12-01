@@ -1,4 +1,10 @@
 {
   "endpoint": "GET /api/me",
-  "requests": [{ "name": "設定のアカウントの欄（iPhone・Mac）", "path": "/api/me" }]
+  "requests": [
+    {
+      "name": "設定のアカウントの欄",
+      "apps": ["iPhone", "Mac"],
+      "path": "/api/me"
+    }
+  ]
 }

@@ -2,16 +2,135 @@
   "endpoint": "POST /api/session/commands",
   "requests": [
     {
-      "name": "操作するセッションを添えない操作（#138 より前の Web・iPhone・Watch 経由・Mac）",
+      "name": "操作するセッションを添えない Pause（#138 より前の版。Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/session/commands",
-      "body": { "id": "756f27be-7cb0-431a-adbb-c988678a527c", "kind": "Pause" }
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "Pause"
+      }
     },
     {
-      "name": "画面が出しているセッションを添えた操作（#138 以降の Web・iPhone・Watch 経由・Mac）",
+      "name": "操作するセッションを添えない Resume（#138 より前の版。Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "Resume"
+      }
+    },
+    {
+      "name": "操作するセッションを添えない Abort（#138 より前の版。Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "Abort"
+      }
+    },
+    {
+      "name": "操作するセッションを添えない RestartFocus（#138 より前の版。Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "RestartFocus"
+      }
+    },
+    {
+      "name": "操作するセッションを添えない SkipBreak（#138 より前の版。Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "SkipBreak"
+      }
+    },
+    {
+      "name": "操作するセッションを添えない Advance（#138 より前の版。Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "Advance"
+      }
+    },
+    {
+      "name": "操作するセッションを添えない End（#138 より前の版。Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "End"
+      }
+    },
+    {
+      "name": "画面が出しているセッションを添えた Pause（Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/session/commands",
       "body": {
         "id": "756f27be-7cb0-431a-adbb-c988678a527c",
         "kind": "Pause",
+        "session": "39e1c425-976e-42d5-bb4b-e19584a0b367"
+      }
+    },
+    {
+      "name": "画面が出しているセッションを添えた Resume（Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "Resume",
+        "session": "39e1c425-976e-42d5-bb4b-e19584a0b367"
+      }
+    },
+    {
+      "name": "画面が出しているセッションを添えた Abort（Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "Abort",
+        "session": "39e1c425-976e-42d5-bb4b-e19584a0b367"
+      }
+    },
+    {
+      "name": "画面が出しているセッションを添えた RestartFocus（Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "RestartFocus",
+        "session": "39e1c425-976e-42d5-bb4b-e19584a0b367"
+      }
+    },
+    {
+      "name": "画面が出しているセッションを添えた SkipBreak（Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "SkipBreak",
+        "session": "39e1c425-976e-42d5-bb4b-e19584a0b367"
+      }
+    },
+    {
+      "name": "画面が出しているセッションを添えた Advance（Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "Advance",
+        "session": "39e1c425-976e-42d5-bb4b-e19584a0b367"
+      }
+    },
+    {
+      "name": "画面が出しているセッションを添えた End（Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "End",
         "session": "39e1c425-976e-42d5-bb4b-e19584a0b367"
       }
     }

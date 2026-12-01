@@ -2,14 +2,20 @@
   "endpoint": "PUT /api/settings/tasks",
   "requests": [
     {
-      "name": "ToDo を使う（Web・iPhone・Mac）",
+      "name": "ToDo を使う",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/settings/tasks",
-      "body": { "kind": "Enabled" }
+      "body": {
+        "kind": "Enabled"
+      }
     },
     {
-      "name": "ToDo を使わない（Web・iPhone・Mac）",
+      "name": "ToDo を使わない",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/settings/tasks",
-      "body": { "kind": "Disabled" }
+      "body": {
+        "kind": "Disabled"
+      }
     }
   ]
 }

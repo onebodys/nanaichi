@@ -2,14 +2,21 @@
   "endpoint": "DELETE /api/tags/:name",
   "requests": [
     {
-      "name": "タグを外す（Web・iPhone・Mac）",
+      "name": "タグを外す",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/tags/%E8%AA%AD%E6%9B%B8",
-      "body": { "kind": "Detach" }
+      "body": {
+        "kind": "Detach"
+      }
     },
     {
-      "name": "別のタグに付け替える（Web・iPhone・Mac）",
+      "name": "別のタグに付け替える",
+      "apps": ["Web", "iPhone", "Mac"],
       "path": "/api/tags/%E8%AA%AD%E6%9B%B8",
-      "body": { "kind": "Reassign", "to": "仕事" }
+      "body": {
+        "kind": "Reassign",
+        "to": "仕事"
+      }
     }
   ]
 }
