@@ -31,29 +31,30 @@ public func operateSessionCommand(
         .map { Executed(value: $0, messages: [.sessionChanged($0)]) }
 }
 
-/// 記入で自動終了の時刻が延びるので、書いたあとのスナップショットもあわせて知らせる（ADR 0012）
+/// 記入で自動終了の時刻が延びるので、記入したセッションが開いていれば、書いたあとのスナップショットもあわせて知らせる（ADR 0012）。
+/// 終わったセッションへの録音の記入（ADR 0031）では知らせない。今の様子（セッションなし・次のセッション）は変わっておらず、
+/// 変更の番号だけが進んだスナップショットを配ると、画面は終了のまとめをセッションなしで消してしまう
+private func entryMessages(_ store: some SessionStore, _ entry: JournalEntry, now: Instant) throws -> [SyncMessage] {
+    let snapshot = try getCurrentSession(store, now: now)
+    guard case .session(_, _, let open, _) = snapshot, open.id == entry.sessionId else {
+        return [.journalEntrySaved(entry)]
+    }
+    return [.journalEntrySaved(entry), .sessionChanged(snapshot)]
+}
+
 public func writeJournalEntryCommand(
     _ store: some WriteJournalEntryStore, id: JournalEntryId, body: String, tags: [TagName], now: Instant
 ) throws -> Result<Executed<JournalEntry>, WriteJournalEntryError> {
     try writeJournalEntry(store, id: id, body: body, tags: tags, now: now)
-        .tryMap { entry in
-            Executed(
-                value: entry,
-                messages: [.journalEntrySaved(entry), .sessionChanged(try getCurrentSession(store, now: now))])
-        }
+        .tryMap { entry in Executed(value: entry, messages: try entryMessages(store, entry, now: now)) }
 }
 
-/// 録音から来た記入も、自動終了の時刻が延びうるので、書いたあとのスナップショットもあわせて知らせる（ADR 0012・0031）
 public func writeRecordedJournalEntryCommand(
     _ store: some WriteJournalEntryStore, id: JournalEntryId, body: String, tags: [TagName], recording: Recording,
     now: Instant
 ) throws -> Result<Executed<JournalEntry>, WriteJournalEntryError> {
     try writeRecordedJournalEntry(store, id: id, body: body, tags: tags, recording: recording, now: now)
-        .tryMap { entry in
-            Executed(
-                value: entry,
-                messages: [.journalEntrySaved(entry), .sessionChanged(try getCurrentSession(store, now: now))])
-        }
+        .tryMap { entry in Executed(value: entry, messages: try entryMessages(store, entry, now: now)) }
 }
 
 public func editJournalEntryCommand(

@@ -108,7 +108,6 @@ const sessionToWriteIn = (
 const entryIn = (
   input: WriteJournalEntryInput,
   session: Session,
-  tags: ReadonlyArray<TagName>,
   now: Date,
 ): Result.Result<JournalEntry, NoSessionInProgress | RecordedAfterSessionEnded> => {
   switch (input.target.kind) {
@@ -116,7 +115,7 @@ const entryIn = (
       return JournalEntry.write({
         id: input.id,
         body: input.body,
-        tags,
+        tags: input.tags,
         sessionId: session.id,
         state: Session.stateAt(session, now),
         now,
@@ -125,7 +124,7 @@ const entryIn = (
       return JournalEntry.writeRecorded({
         id: input.id,
         body: input.body,
-        tags,
+        tags: input.tags,
         session,
         recordedAt: input.target.recordedAt,
         now,
@@ -137,7 +136,8 @@ const entryIn = (
  * ジャーナル記入を書く（GLOSSARY の「ジャーナル記入」）。
  *
  * 入力の検証 → 同じ ID の記入が記録済みなら再送として扱う → 書くセッションの読み込み（自動終了の確定を含む）
- * → 使っているタグの種類が上限を超えないかの確認 → 書いた時刻のタイマーの状態に紐付けて書く → 記録。
+ * → 書いた時刻のタイマーの状態に紐付けて書く → 使っているタグの種類が上限を超えないかの確認 → 記録。
+ * セッションに書けるかを、タグの種類の上限より先に判断する（画面から書いた記入も録音から来た記入も同じ順）。
  * 画面から書く記入は、セッションの外では書けない。
  * 自動終了の時刻を過ぎたセッションは、読み込むときに閉じる（`loadOpenSession`）ので書けない。
  * Watch の録音から来た記入は、録音したときのセッションに録音した時刻で書く（ADR 0031）
@@ -147,16 +147,15 @@ export const writeJournalEntry =
   (raw: unknown, now: Date): Result.Result<JournalEntry, WriteJournalEntryError> => {
     const write = (input: WriteJournalEntryInput) =>
       Result.pipe(
-        Result.do(),
-        Result.bind("session", () => sessionToWriteIn(deps, input.target, now)),
-        Result.bind("tags", () =>
+        sessionToWriteIn(deps, input.target, now),
+        Result.andThen((session) => entryIn(input, session, now)),
+        Result.andThrough(() =>
           Tag.ensureWithinLimit({
             inUse: deps.listTagsOfOtherEntries(input.id),
             kept: [],
             tags: input.tags,
           }),
         ),
-        Result.andThen(({ session, tags }) => entryIn(input, session, tags, now)),
         Result.andThrough((entry) => Result.succeed(deps.saveJournalEntry(entry))),
       );
 

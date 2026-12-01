@@ -331,6 +331,42 @@ describe("Watch の録音から来た記入", () => {
     expect((await timelineJson()).sessions[0]?.entries).toHaveLength(1);
   });
 
+  test("録音を書いたあとにセッションを終えて次のセッションを始めてから、同じ録音を送り直しても、記入は1件で1回目の記入を返す", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(5));
+    const id = crypto.randomUUID();
+    const first = await (await record(minutes(3), session, id)).json();
+    passTo(minutes(10));
+    await operate("End");
+    passTo(minutes(11));
+    await start();
+    passTo(minutes(12));
+
+    const retried = await record(minutes(3), session, id);
+
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toEqual(first);
+    const [current, ended] = (await timelineJson()).sessions;
+    expect(current?.entries).toEqual([]);
+    expect(ended?.entries.map((entry) => entry.id)).toEqual([id]);
+  });
+
+  test("録音から書いた記入を削除したあとに同じ録音を送り直すと、404 で断り、書き直さない", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(5));
+    const id = crypto.randomUUID();
+    await record(minutes(3), session, id);
+    await remove(id);
+
+    const retried = await record(minutes(3), session, id);
+
+    expect(retried.status).toBe(404);
+    expect(await retried.json()).toEqual({ error: "JOURNAL_ENTRY_NOT_FOUND" });
+    expect((await timelineJson()).sessions[0]?.entries).toEqual([]);
+  });
+
   test("開いているセッションに録音を書くと、録音した時刻から2ラウンド分の位置に自動終了の alarm を張り直す", async () => {
     await start();
     const session = await shownSessionId(headers);

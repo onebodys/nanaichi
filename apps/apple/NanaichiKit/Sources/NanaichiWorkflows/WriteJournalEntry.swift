@@ -57,17 +57,18 @@ private func sessionToWriteIn(_ store: some WriteJournalEntryStore, _ target: Wr
 
 /// セッション `session` の、書いた時刻のタイマーの状態に紐付けて書く。画面から書いた記入は受け付けた時刻に、
 /// 録音から来た記入は録音した時刻に書く（録音した時刻が終了の時刻以前なら、終わったセッションにも書く）
-private func entry(_ input: ValidInput, in session: Session, tags: [TagName], _ target: WriteTarget, now: Instant)
+private func entry(_ input: ValidInput, in session: Session, _ target: WriteTarget, now: Instant)
     -> Result<JournalEntry, WriteJournalEntryError>
 {
     switch target {
     case .openSession:
         JournalEntry.write(
-            id: input.id, body: input.body, tags: tags, sessionId: session.id, state: session.stateAt(now), now: now
+            id: input.id, body: input.body, tags: input.tags, sessionId: session.id, state: session.stateAt(now),
+            now: now
         ).mapError { _ in .noSessionInProgress }
     case .recording(let recording):
         JournalEntry.writeRecorded(
-            id: input.id, body: input.body, tags: tags, session: session, recordedAt: recording.recordedAt,
+            id: input.id, body: input.body, tags: input.tags, session: session, recordedAt: recording.recordedAt,
             now: now
         ).mapError { _ in .recordedAfterSessionEnded }
     }
@@ -77,16 +78,18 @@ private func write(_ store: some WriteJournalEntryStore, _ input: ValidInput, _ 
     throws -> Result<JournalEntry, WriteJournalEntryError>
 {
     try sessionToWriteIn(store, target, now: now)
-        .andThen { session in
+        .flatMap { session in entry(input, in: session, target, now: now) }
+        .andThen { entry in
             try Tag.ensureWithinLimit(inUse: store.listTagsOfOtherEntries(input.id), kept: [], tags: input.tags)
                 .mapError(WriteJournalEntryError.tagLimitExceeded)
-                .flatMap { tags in entry(input, in: session, tags: tags, target, now: now) }
+                .map { _ in entry }
         }
         .andThrough(store.saveJournalEntry)
 }
 
 /// 入力の検証 → 同じ ID の記入が記録済みなら再送として扱う → 書くセッションの読み込み（自動終了の確定を含む）
-/// → 使っているタグの種類が上限を超えないかの確認 → 書いた時刻のタイマーの状態に紐付けて書く → 記録
+/// → 書いた時刻のタイマーの状態に紐付けて書く → 使っているタグの種類が上限を超えないかの確認 → 記録。
+/// セッションに書けるかを、タグの種類の上限より先に判断する（画面から書いた記入も録音から来た記入も同じ順）
 private func writeEntry(
     _ store: some WriteJournalEntryStore, id: JournalEntryId, body: String, tags: [TagName], _ target: WriteTarget,
     now: Instant

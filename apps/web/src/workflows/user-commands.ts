@@ -86,17 +86,26 @@ export const operateSessionCommand =
   (raw: unknown, now: Date): Result.Result<Executed<SessionSnapshot>, OperateSessionError> =>
     Result.pipe(operateSession(deps)(raw, now), Result.map(withMessages(sessionChanged)));
 
-/** 記入で自動終了の時刻が延びるので、書いたあとのスナップショットもあわせて知らせる（ADR 0012） */
+/**
+ * 記入で自動終了の時刻が延びるので、記入したセッションが開いていれば、書いたあとのスナップショットもあわせて知らせる（ADR 0012）。
+ * 終わったセッションへの録音の記入（ADR 0031）では知らせない。今の様子（セッションなし・次のセッション）は変わっておらず、
+ * 変更の番号だけが進んだスナップショットを配ると、画面は終了のまとめをセッションなしで消してしまう
+ */
 export const writeJournalEntryCommand =
   (deps: WriteJournalEntryDeps & SnapshotDeps) =>
   (raw: unknown, now: Date): Result.Result<Executed<JournalEntry>, WriteJournalEntryError> =>
     Result.pipe(
       writeJournalEntry(deps)(raw, now),
       Result.map(
-        withMessages((entry) => [
-          { kind: "JournalEntrySaved", entry },
-          { kind: "SessionChanged", snapshot: getCurrentSession(deps)(now) },
-        ]),
+        withMessages((entry) => {
+          const snapshot = getCurrentSession(deps)(now);
+          return [
+            { kind: "JournalEntrySaved", entry },
+            ...(snapshot.kind === "Session" && snapshot.session.id === entry.sessionId
+              ? [{ kind: "SessionChanged", snapshot } as const]
+              : []),
+          ];
+        }),
       ),
     );
 

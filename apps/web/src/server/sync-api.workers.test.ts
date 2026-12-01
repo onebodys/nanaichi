@@ -95,6 +95,16 @@ const operate = async (kind: string) =>
   );
 const write = (body: string, id: string = crypto.randomUUID()) =>
   request("/api/journal-entries", withBody("POST", { id, body }));
+/** Watch の録音から来た記入（ADR 0031）。`session` は録音したときのセッション */
+const record = (recordedAt: number, session: string) =>
+  request(
+    "/api/journal-entries",
+    withBody("POST", {
+      id: crypto.randomUUID(),
+      body: "録音した",
+      recording: { recordedAt: iso(recordedAt), session },
+    }),
+  );
 
 describe("接続", () => {
   test("ログインしていなければ 401 を返し、繋がない", async () => {
@@ -271,6 +281,59 @@ describe("ジャーナル記入の同期", () => {
       kind: "JournalEntryDeleted",
       deleted: { id, deletedAt: new Date(minutes(5)) },
     });
+  });
+});
+
+describe("Watch の録音から来た記入の同期", () => {
+  test("開いているセッションに録音を書くと、記入と、録音した時刻の記入を含む新しいスナップショットが届く", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    const phone = await connect();
+    passTo(minutes(9));
+
+    await record(minutes(3), session);
+
+    await waitFor(phone.received, 2);
+    expect(phone.received.map((data) => JSON.parse(data).kind)).toEqual([
+      "JournalEntrySaved",
+      "SessionChanged",
+    ]);
+    const changed = decode(phone.received[1]);
+    expect(Result.isSuccess(changed) && changed.value).toMatchObject({
+      snapshot: { session: { id: session, journalEntryTimes: [new Date(minutes(3))] } },
+    });
+  });
+
+  test("終えたセッションに録音を書くと、記入だけが届き、セッションなしのスナップショットで終了のまとめを消さない", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(10));
+    await operate("End");
+    const phone = await connect();
+    passTo(minutes(12));
+
+    await record(minutes(5), session);
+
+    await waitFor(phone.received, 1);
+    await settle();
+    expect(phone.received.map((data) => JSON.parse(data).kind)).toEqual(["JournalEntrySaved"]);
+  });
+
+  test("次のセッションが始まったあとに前のセッションの録音を書くと、記入だけが届き、次のセッションのスナップショットは届かない", async () => {
+    await start();
+    const first = await shownSessionId(headers);
+    passTo(minutes(10));
+    await operate("End");
+    passTo(minutes(11));
+    await start();
+    const phone = await connect();
+    passTo(minutes(12));
+
+    await record(minutes(5), first);
+
+    await waitFor(phone.received, 1);
+    await settle();
+    expect(phone.received.map((data) => JSON.parse(data).kind)).toEqual(["JournalEntrySaved"]);
   });
 });
 

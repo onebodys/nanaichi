@@ -145,6 +145,97 @@ struct JournalEntryCommandTests {
     }
 }
 
+@Suite("Watch の録音から来たジャーナル記入の知らせ")
+struct RecordedJournalEntryCommandTests {
+    private func record(
+        _ records: SQLiteRecords, _ session: SessionId, recordedAt: Instant, now: Instant, id: JournalEntryId = entryId(),
+        names: [String] = []
+    ) throws -> Result<Executed<JournalEntry>, WriteJournalEntryError> {
+        try writeRecordedJournalEntryCommand(
+            records, id: id, body: "録音した", tags: tags(names),
+            recording: Recording(recordedAt: recordedAt, session: session), now: now)
+    }
+
+    private func end(_ records: SQLiteRecords, _ session: SessionId, at now: Instant) throws {
+        _ = try operateSessionCommand(records, id: eventId(), kind: .end, session: session, now: now).get()
+    }
+
+    @Test("開いているセッションに録音を書くと、記入の保存とセッションの変化を知らせる")
+    func openSession() throws {
+        try freshStore { records in
+            let session = try started(records)
+            let executed = try record(records, session, recordedAt: at(3), now: at(9)).get()
+            #expect(kinds(executed.messages) == ["JournalEntrySaved", "SessionChanged"])
+        }
+    }
+
+    @Test("終えたセッションに録音を書くと、記入の保存だけを知らせ、セッションの変化は知らせない（終了のまとめを消さない）")
+    func endedSession() throws {
+        try freshStore { records in
+            let session = try started(records)
+            try end(records, session, at: at(10))
+            let executed = try record(records, session, recordedAt: at(5), now: at(12)).get()
+            #expect(executed.messages == [.journalEntrySaved(executed.value)])
+        }
+    }
+
+    @Test("次のセッションが始まったあとに前のセッションの録音を書くと、記入の保存だけを知らせ、次のセッションのスナップショットは知らせない")
+    func endedSessionWhileNextIsOpen() throws {
+        try freshStore { records in
+            let session = try started(records)
+            try end(records, session, at: at(10))
+            _ = try startSessionCommand(records, id: eventId(), now: at(11), newSessionId: sessionId()).get()
+            let executed = try record(records, session, recordedAt: at(5), now: at(12)).get()
+            #expect(executed.messages == [.journalEntrySaved(executed.value)])
+        }
+    }
+
+    @Test("録音を書いたあとにセッションを終えて次のセッションを始めてから、同じ録音を送り直しても、記入は1件で1回目の記入が返る")
+    func resendAfterNextSession() throws {
+        try freshStore { records in
+            let session = try started(records)
+            let id = entryId()
+            let first = try record(records, session, recordedAt: at(3), now: at(5), id: id).get()
+            try end(records, session, at: at(10))
+            _ = try startSessionCommand(records, id: eventId(), now: at(11), newSessionId: sessionId()).get()
+            let revision = try records.currentRevision()
+
+            let resent = try record(records, session, recordedAt: at(3), now: at(12), id: id).get()
+
+            #expect(resent.value == first.value)
+            #expect(try records.currentRevision() == revision)
+        }
+    }
+
+    @Test("録音から書いた記入を削除したあとに同じ録音を送り直すと、記入が見つからないとして断る")
+    func resendAfterDelete() throws {
+        try freshStore { records in
+            let session = try started(records)
+            let id = entryId()
+            _ = try record(records, session, recordedAt: at(3), now: at(5), id: id).get()
+            _ = try deleteJournalEntryCommand(records, id: id, now: at(6)).get()
+
+            let resent = try record(records, session, recordedAt: at(3), now: at(7), id: id)
+
+            #expect(try failed(resent) == .journalEntryNotFound(JournalEntryNotFound(id: id)))
+        }
+    }
+
+    @Test("終了より後の録音は、タグの種類の上限を超えるタグがついていても、録音した時刻にセッションが終わっていたとして断る")
+    func endedBeforeTagLimit() throws {
+        try freshStore { records in
+            let session = try started(records)
+            let twenty = (0..<20).map { "t\($0)" }
+            _ = try writeJournalEntryCommand(records, id: entryId(), body: "前", tags: tags(twenty), now: at(3)).get()
+            try end(records, session, at: at(10))
+
+            let result = try record(records, session, recordedAt: at(11), now: at(12), names: ["t20"])
+
+            #expect(try failed(result) == .recordedAfterSessionEnded)
+        }
+    }
+}
+
 @Suite("タグの削除の知らせ")
 struct DeleteTagCommandTests {
     @Test("タグを外すと削除したタグだけを知らせ、書き換えた記入は知らせない")
