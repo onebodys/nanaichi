@@ -2,7 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import { goldenCases, settled } from "../testing/golden.ts";
-import { parsedBy, uuid, type Parsed } from "../testing/golden-values.ts";
+import { parsedBy, sessionOf, uuid, type Parsed } from "../testing/golden-values.ts";
 import {
   JournalEntry,
   JournalEntryBody,
@@ -11,7 +11,7 @@ import {
   type WrittenDuring,
 } from "./journal-entry.ts";
 import { schemaResult } from "./schema-result.ts";
-import { SessionId } from "./session.ts";
+import { SessionId, type Session } from "./session.ts";
 import { DeletedTag, TagName } from "./tag.ts";
 import type { TimerState } from "./timer-state.ts";
 
@@ -132,6 +132,76 @@ goldenCases(
       name: "書いた時刻と更新時刻は、書いた時刻になり、つけたタグはそのまま残る",
       input: writing(focusing, at(3), [tag("読書"), tag("設計")]),
       expected: written({ kind: "Focus", round: 1, setNumber: 1 }, at(3), ["読書", "設計"]),
+    },
+  ],
+);
+
+/** 開始から `minutes` 分に終了したセッション */
+const endedAt = (minutes: number): Session =>
+  sessionOf({ n: 0, startedAt: at(0), operations: [{ kind: "End", at: at(minutes) }] });
+/** 開始から30分に記入を書いたきりのセッション。58分のあいだ何もなければ、30分の時刻で自動終了する */
+const lastWrittenAt30: Session = {
+  ...sessionOf({ n: 0, startedAt: at(0) }),
+  journalEntryTimes: [at(30)],
+};
+
+/** 時刻 `now` に、`recordedAt` に録音した本文「メモ」が `session` に届く */
+const recording = (
+  session: Session,
+  recordedAt: Date,
+  now: Date,
+  tags: ReadonlyArray<TagName> = [],
+) => ({ id: entryId, body: body("メモ"), tags, session, recordedAt, now });
+
+const recordedAfterEnd = {
+  kind: "Failure",
+  error: { kind: "RecordedAfterSessionEnded" },
+} as const;
+
+goldenCases(
+  "JournalEntry.writeRecorded",
+  (input: Parameters<typeof JournalEntry.writeRecorded>[0]) =>
+    settled(JournalEntry.writeRecorded(input)),
+  [
+    {
+      name: "セッション中の録音は、受け付けた時刻ではなく録音した時刻に書き、その時刻のタイマーの状態に紐付く",
+      input: recording(sessionOf({ n: 0, startedAt: at(0) }), at(3), at(9), [tag("読書")]),
+      expected: written({ kind: "Focus", round: 1, setNumber: 1 }, at(3), ["読書"]),
+    },
+    {
+      name: "手動で終えたセッションにも、終了の時刻より前の録音は書ける",
+      input: recording(endedAt(10), at(9), at(20)),
+      expected: written({ kind: "Focus", round: 1, setNumber: 2 }, at(9)),
+    },
+    {
+      name: "手動で終えたセッションに、終了の時刻より後の録音は書けない",
+      input: recording(endedAt(10), at(11), at(20)),
+      expected: recordedAfterEnd,
+    },
+    {
+      name: "終了の操作と同じ時刻の録音は、終了のあととして書けない",
+      input: recording(endedAt(10), at(10), at(20)),
+      expected: recordedAfterEnd,
+    },
+    {
+      name: "自動終了したセッションにも、最後の記入の時刻までの録音は書ける",
+      input: recording(lastWrittenAt30, at(30), at(100)),
+      expected: written({ kind: "Focus", round: 2, setNumber: 1 }, at(30)),
+    },
+    {
+      name: "自動終了したセッションに、最後の記入より後の録音は書けない（自動終了は最後の記入の時刻で閉じる）",
+      input: recording(lastWrittenAt30, at(31), at(100)),
+      expected: recordedAfterEnd,
+    },
+    {
+      name: "自動終了の時刻をまだ過ぎていなければ、最後の記入より後の録音も書ける",
+      input: recording(lastWrittenAt30, at(40), at(60)),
+      expected: written({ kind: "Focus", round: 2, setNumber: 2 }, at(40)),
+    },
+    {
+      name: "受け付けた時刻より後の録音は、受け付けた時刻に書く（Watch の時計が進んでいた）",
+      input: recording(sessionOf({ n: 0, startedAt: at(0) }), at(5), at(3)),
+      expected: written({ kind: "Focus", round: 1, setNumber: 1 }, at(3)),
     },
   ],
 );

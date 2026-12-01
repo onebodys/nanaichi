@@ -36,6 +36,10 @@ export const rejectionCodeOf = (error: WorkflowError): ApiErrorCode => {
       return "NO_SESSION_IN_PROGRESS";
     case "AnotherSessionInProgress":
       return "ANOTHER_SESSION_IN_PROGRESS";
+    case "RecordedAfterSessionEnded":
+      return "RECORDED_AFTER_SESSION_ENDED";
+    case "SessionNotFound":
+      return "SESSION_NOT_FOUND";
     case "OperationRejected":
       return "OPERATION_REJECTED";
     case "EventIdConflict":

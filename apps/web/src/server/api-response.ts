@@ -24,12 +24,14 @@ const statusOf = (code: ApiErrorCode): ContentfulStatusCode => {
     case "CROSS_ORIGIN_REJECTED":
       return 403;
     case "JOURNAL_ENTRY_NOT_FOUND":
+    case "SESSION_NOT_FOUND":
     case "TAG_NOT_FOUND":
     case "TASK_NOT_FOUND":
       return 404;
     case "SESSION_ALREADY_IN_PROGRESS":
     case "NO_SESSION_IN_PROGRESS":
     case "ANOTHER_SESSION_IN_PROGRESS":
+    case "RECORDED_AFTER_SESSION_ENDED":
     case "OPERATION_REJECTED":
     case "EVENT_ID_CONFLICT":
     case "TAG_LIMIT_EXCEEDED":
@@ -55,6 +57,8 @@ const extrasOf = (error: WorkflowError): Omit<ApiErrorBody, "error"> => {
     case "SessionAlreadyInProgress":
     case "NoSessionInProgress":
     case "AnotherSessionInProgress":
+    case "RecordedAfterSessionEnded":
+    case "SessionNotFound":
     case "EventIdConflict":
     case "JournalEntryNotFound":
     case "TagNotFound":

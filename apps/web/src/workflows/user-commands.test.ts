@@ -98,6 +98,7 @@ const newStore = () => {
       changed();
       open = undefined;
     },
+    findSession: (id: SessionId) => sessions.find((session) => session.id === id),
     findSessionByEventId: (eventId: SessionEventId) =>
       sessions.find((session) => session.events.some((event) => event.id === eventId)),
     saveStartedSession: (session: Session) => {
@@ -315,6 +316,87 @@ describe("ジャーナル記入", () => {
     expect(Result.unwrap(result).messages).toEqual([
       { kind: "JournalEntryDeleted", deleted: Result.unwrap(result).value },
     ]);
+  });
+});
+
+describe("Watch の録音から来たジャーナル記入", () => {
+  /** `recordedAt` に `session` で録音した本文を、録音の ID `id` の記入として送る */
+  const recordingOf = (id: string, recordedAt: Date, session: string = sessionId) => ({
+    id,
+    body: "録音した",
+    recording: { recordedAt: recordedAt.toISOString(), session },
+  });
+
+  test("録音した時刻と録音したときのセッションで書き、記入の保存とセッションの変化を知らせる", () => {
+    const store = startedStore();
+
+    const result = writeJournalEntryCommand(store)(recordingOf(uuid(10), later(30)), later(600));
+
+    expect(Result.unwrap(result).value).toMatchObject({
+      id: uuid(10),
+      sessionId,
+      writtenAt: later(30),
+      writtenDuring: { kind: "Focus", round: 1, setNumber: 1 },
+    });
+    expect(kindsOf(Result.unwrap(result).messages)).toEqual([
+      "JournalEntrySaved",
+      "SessionChanged",
+    ]);
+  });
+
+  test("終えたセッションの録音は、次のセッションが始まっていても、終えたセッションに録音した時刻で書く", () => {
+    const store = startedStore();
+    operateSessionCommand(store)({ id: uuid(2), kind: "End", session: sessionId }, later(120));
+    const next = v.parse(SessionId.schema, uuid(901));
+    startSessionCommand(store)({ id: uuid(3) }, later(180), next);
+
+    const result = writeJournalEntryCommand(store)(recordingOf(uuid(10), later(60)), later(240));
+
+    expect(Result.unwrap(result).value).toMatchObject({ sessionId, writtenAt: later(60) });
+    expect(store.findOpenSession()?.id).toBe(next);
+  });
+
+  test("録音した時刻が終了より後なら、録音した時刻にセッションが終わっていたとして断り、記録しない", () => {
+    const store = startedStore();
+    operateSessionCommand(store)({ id: uuid(2), kind: "End", session: sessionId }, later(120));
+
+    const result = writeJournalEntryCommand(store)(recordingOf(uuid(10), later(121)), later(180));
+
+    expect(Result.isFailure(result) && result.error.kind).toBe("RecordedAfterSessionEnded");
+    expect(store.findJournalEntry(v.parse(JournalEntryId.schema, uuid(10)))).toBeUndefined();
+  });
+
+  test("録音したときのセッションが記録先になければ断る", () => {
+    const store = startedStore();
+
+    const result = writeJournalEntryCommand(store)(
+      recordingOf(uuid(10), later(30), uuid(902)),
+      later(60),
+    );
+
+    expect(Result.isFailure(result) && result.error.kind).toBe("SessionNotFound");
+  });
+
+  test("同じ録音を2回送っても記入は1件で、2回目には1回目の記入が返る", () => {
+    const store = startedStore();
+    const first = writeJournalEntryCommand(store)(recordingOf(uuid(10), later(30)), later(60));
+    const revision = store.currentRevision();
+
+    const second = writeJournalEntryCommand(store)(recordingOf(uuid(10), later(30)), later(90));
+
+    expect(Result.unwrap(second).value).toEqual(Result.unwrap(first).value);
+    expect(store.currentRevision()).toBe(revision);
+  });
+
+  test("録音した時刻が時刻の形でなければ、入力が不正として断る", () => {
+    const store = startedStore();
+
+    const result = writeJournalEntryCommand(store)(
+      { id: uuid(10), body: "録音した", recording: { recordedAt: "きのう", session: sessionId } },
+      later(60),
+    );
+
+    expect(Result.isFailure(result) && result.error.kind).toBe("ValidationError");
   });
 });
 

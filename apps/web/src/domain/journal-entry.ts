@@ -2,7 +2,7 @@ import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import { JsonDateSchema } from "./json-date.ts";
 import { Sensitive } from "./sensitive.ts";
-import { SessionId } from "./session.ts";
+import { Session, SessionId } from "./session.ts";
 import { DeletedTag, Tags, type TagName } from "./tag.ts";
 import type { TimerState } from "./timer-state.ts";
 
@@ -81,6 +81,9 @@ export type StoredJournalEntry =
 /** セッションの外（終了したあとを含む）では書けない */
 export type NoSessionInProgress = Readonly<{ kind: "NoSessionInProgress" }>;
 
+/** 録音した時刻に、録音したときのセッションが終わっていた（GLOSSARY の「録音」、ADR 0031） */
+export type RecordedAfterSessionEnded = Readonly<{ kind: "RecordedAfterSessionEnded" }>;
+
 /**
  * JSON にした記入。`Sensitive` は JSON にすると伏せ字になるので、応答では本文を取り出しておく（ADR 0010）。
  * 時刻は `Date` のままでよい（`c.json` が ISO 8601 の文字列にする）。
@@ -128,34 +131,78 @@ const writtenDuringOf = (state: TimerState): Result.Result<WrittenDuring, NoSess
   }
 };
 
+type WriteInput = Readonly<{
+  id: JournalEntryId;
+  body: JournalEntryBody;
+  tags: ReadonlyArray<TagName>;
+  sessionId: SessionId;
+  state: TimerState;
+  now: Date;
+}>;
+
+/**
+ * 記入を書く。書いた時点のセッションの状態に紐付ける。
+ *
+ * `state` は書いた時刻 `now` のタイマーの状態。終了していれば（自動終了を含む）セッションの外なので書けない。
+ */
+const write = (input: WriteInput): Result.Result<JournalEntry, NoSessionInProgress> =>
+  Result.pipe(
+    writtenDuringOf(input.state),
+    Result.map((writtenDuring): JournalEntry => ({
+      id: input.id,
+      sessionId: input.sessionId,
+      body: input.body,
+      tags: input.tags,
+      writtenAt: input.now,
+      updatedAt: input.now,
+      writtenDuring,
+    })),
+  );
+
+const recordedAfterSessionEnded = (): RecordedAfterSessionEnded => ({
+  kind: "RecordedAfterSessionEnded",
+});
+
 export const JournalEntry = {
+  write,
+
   /**
-   * 記入を書く。書いた時点のセッションの状態に紐付ける。
+   * Watch の録音から来た記入を書く（GLOSSARY の「録音」、ADR 0031）。録音したときのセッション `session` に、
+   * 録音した時刻 `recordedAt` で、その時刻のタイマーの状態に紐付ける。
    *
-   * `state` は書いた時刻 `now` のタイマーの状態。終了していれば（自動終了を含む）セッションの外なので書けない。
+   * - 受け付けた時刻 `now` にセッションが終わっていても、録音した時刻が終了の時刻以前なら書く。終了の時刻は動かさない
+   * - 録音した時刻が終了の時刻より後なら書けない。自動終了の終了の時刻は、最後の記入または操作の時刻
+   * - 終了の操作と同じミリ秒の録音は、終了のあととして書けない（同じ時刻なら操作を先に並べる、`deriveTimerState`）
+   * - 録音した時刻が `now` より後（Watch の時計が進んでいた）なら、`now` に書く。記録の時刻を受け付けた時刻より後にしない
    */
-  write: (
+  writeRecorded: (
     input: Readonly<{
       id: JournalEntryId;
       body: JournalEntryBody;
       tags: ReadonlyArray<TagName>;
-      sessionId: SessionId;
-      state: TimerState;
+      session: Session;
+      recordedAt: Date;
       now: Date;
     }>,
-  ): Result.Result<JournalEntry, NoSessionInProgress> =>
-    Result.pipe(
-      writtenDuringOf(input.state),
-      Result.map((writtenDuring): JournalEntry => ({
+  ): Result.Result<JournalEntry, RecordedAfterSessionEnded> => {
+    const current = Session.stateAt(input.session, input.now);
+    if (current.kind === "Ended" && input.recordedAt.getTime() > current.endedAt.getTime()) {
+      return Result.fail(recordedAfterSessionEnded());
+    }
+    const writtenAt =
+      input.recordedAt.getTime() > input.now.getTime() ? input.now : input.recordedAt;
+    return Result.pipe(
+      write({
         id: input.id,
-        sessionId: input.sessionId,
         body: input.body,
         tags: input.tags,
-        writtenAt: input.now,
-        updatedAt: input.now,
-        writtenDuring,
-      })),
-    ),
+        sessionId: input.session.id,
+        state: Session.stateAt(input.session, writtenAt),
+        now: writtenAt,
+      }),
+      Result.mapError(recordedAfterSessionEnded),
+    );
+  },
 
   /** 本文とタグを書き直す。書いた時刻と紐付きは変えない（ADR 0010） */
   edit: (

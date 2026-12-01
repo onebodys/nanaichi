@@ -55,6 +55,17 @@ const operate = async (kind: string) =>
 /** `tags` を省くと、タグの項目を送らない（タグに対応する前の画面と同じ） */
 const write = (body: unknown, id: string = crypto.randomUUID(), tags?: unknown) =>
   request("/api/journal-entries", withBody("POST", { id, body, tags }));
+/** Watch の録音から来た記入（ADR 0031）。`session` は録音したときのセッション */
+const record = (
+  recordedAt: number,
+  session: string,
+  id: string = crypto.randomUUID(),
+  body = "録音した",
+) =>
+  request(
+    "/api/journal-entries",
+    withBody("POST", { id, body, tags: [], recording: { recordedAt: iso(recordedAt), session } }),
+  );
 const edit = (id: string, body: unknown, tags: unknown = []) =>
   request(`/api/journal-entries/${id}`, withBody("PATCH", { body, tags }));
 const tags = () => request("/api/tags", { headers });
@@ -220,6 +231,154 @@ describe("セッションの外では書けない", () => {
 
     expect(res.status).toBe(409);
     expect(await alarmOf()).toBeNull();
+  });
+});
+
+describe("Watch の録音から来た記入", () => {
+  test("セッション中の録音は、受け付けた時刻ではなく録音した時刻に、その時刻のタイマーの状態で書く", async () => {
+    await start();
+    passTo(minutes(9));
+    const session = await shownSessionId(headers);
+    const id = crypto.randomUUID();
+
+    const res = await record(minutes(3), session, id);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      id,
+      sessionId: session,
+      writtenAt: iso(minutes(3)),
+      updatedAt: iso(minutes(3)),
+      writtenDuring: { kind: "Focus", round: 1, setNumber: 1 },
+    });
+  });
+
+  test("終えたセッションの録音は、次のセッションが始まっていても、終えたセッションの記入として録音した時刻に並ぶ", async () => {
+    await start();
+    const first = await shownSessionId(headers);
+    passTo(minutes(6));
+    await write("画面から");
+    passTo(minutes(10));
+    await operate("End");
+    passTo(minutes(12));
+    await start();
+    passTo(minutes(15));
+
+    const res = await record(minutes(4), first);
+
+    expect(res.status).toBe(200);
+    const [current, ended] = (await timelineJson()).sessions;
+    expect(current?.entries).toEqual([]);
+    expect(ended?.session.id).toBe(first);
+    expect(ended?.entries.map(({ body }) => body)).toEqual(["録音した", "画面から"]);
+  });
+
+  test("自動終了したセッションには、最後の記入までの録音は書け、それより後の録音は 409 で断る", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(30));
+    await write("最後の記入");
+    passTo(minutes(100));
+
+    const late = await record(minutes(31), session);
+    const inTime = await record(minutes(29), session);
+
+    expect(late.status).toBe(409);
+    expect(await late.json()).toEqual({ error: "RECORDED_AFTER_SESSION_ENDED" });
+    expect(inTime.status).toBe(200);
+    expect((await timelineJson()).sessions[0]?.entries.map(({ body }) => body)).toEqual([
+      "録音した",
+      "最後の記入",
+    ]);
+  });
+
+  test("手動で終えたセッションの、終了より後の録音は 409 で断り、記録しない", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(10));
+    await operate("End");
+    passTo(minutes(12));
+
+    const res = await record(minutes(11), session);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "RECORDED_AFTER_SESSION_ENDED" });
+    expect((await timelineJson()).sessions[0]?.entries).toEqual([]);
+  });
+
+  test("録音したときのセッションが記録にない録音は 404 で断る", async () => {
+    await start();
+    passTo(minutes(5));
+
+    const res = await record(minutes(4), crypto.randomUUID());
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "SESSION_NOT_FOUND" });
+  });
+
+  test("同じ録音を2回送っても記入は1件で、2回目には1回目の記入を返す", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(5));
+    const id = crypto.randomUUID();
+    const first = await (await record(minutes(3), session, id)).json();
+    passTo(minutes(6));
+
+    const retried = await record(minutes(3), session, id);
+
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toEqual(first);
+    expect((await timelineJson()).sessions[0]?.entries).toHaveLength(1);
+  });
+
+  test("開いているセッションに録音を書くと、録音した時刻から2ラウンド分の位置に自動終了の alarm を張り直す", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(50));
+
+    await record(minutes(40), session);
+
+    expect(await alarmOf()).toBe(minutes(40 + 2 * ROUND_MINUTES));
+  });
+
+  test("録音した時刻が時刻の形でなければ 400 を返し、どの項目が不正かだけを示す", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+
+    const res = await request(
+      "/api/journal-entries",
+      withBody("POST", {
+        id: crypto.randomUUID(),
+        body: "録音した",
+        recording: { recordedAt: "きのう", session },
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "INVALID_REQUEST", paths: ["recording.recordedAt"] });
+  });
+});
+
+describe("前の版のアプリの記入のリクエスト", () => {
+  // 録音に対応する前のアプリが送る本文。録音の項目がなければ、受け付けた時刻に開いているセッションに書く
+  test.each([
+    ["タグに対応する前の Web", { body: "読んだ本のメモ" }],
+    ["タグに対応した Web・iPhone・Watch 経由・Mac", { body: "読んだ本のメモ", tags: ["読書"] }],
+  ])("%s の本文は、今までどおり受け付けた時刻に開いているセッションに書く", async (_, sent) => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(3));
+    const id = crypto.randomUUID();
+
+    const res = await request("/api/journal-entries", withBody("POST", { id, ...sent }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      id,
+      sessionId: session,
+      writtenAt: iso(minutes(3)),
+      writtenDuring: { kind: "Focus", round: 1, setNumber: 1 },
+    });
   });
 });
 
@@ -770,6 +929,18 @@ describe("応答はクライアントが検証するスキーマ（domain/）に
     expect(parsed).toEqual(
       Result.succeed({ name: "読書", deletion: { kind: "Reassign", to: "本" } }),
     );
+  });
+
+  test("録音から書いた記入の応答は、記入のスキーマで戻せる", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(3));
+
+    const parsed = schemaResult(JournalEntryJsonSchema)(
+      await (await record(minutes(2), session)).json(),
+    );
+
+    expect(Result.isSuccess(parsed) && parsed.value.writtenAt).toEqual(new Date(minutes(2)));
   });
 
   test("書いた記入の応答は、記入のスキーマで本文を Sensitive に包んで戻せる", async () => {
