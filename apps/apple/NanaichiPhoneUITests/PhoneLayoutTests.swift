@@ -6,10 +6,10 @@ import XCTest
 /// 集中・切り替え待ちは時計を速めて待ち、ジャーナルと休憩は時計を遅くして開き直し、確かめる間に終わらないようにする
 final class PhoneLayoutTests: XCTestCase {
     private let database = "uitest-phone-layout.sqlite"
-    /// 時計を速めて待つときの速さ。集中は21秒、ジャーナルは3秒
-    private let fast = 20.0
-    /// ジャーナルと休憩を確かめるときの速さ。ジャーナルは30秒、休憩は2分30秒
-    private let slow = 2.0
+    /// 時計を速めて待つときの速さ。集中は42秒、ジャーナルは6秒
+    private let fast = 10.0
+    /// ジャーナルと休憩を確かめるときの速さ。ジャーナルは40秒、休憩は3分20秒
+    private let slow = 1.5
     private var clock = ScaledClock(origin: 0, scale: 1)
 
     override func setUp() {
@@ -64,10 +64,8 @@ final class PhoneLayoutTests: XCTestCase {
             app.buttons["operation.Pause"], until: .appears(app.staticTexts["timer.paused"], failure: "一時停止にならない"),
             failsOn: timerError(app))
         assertFits(app, inSession + ["timer.countdown", "timer.paused"], named: "L03-一時停止中")
-        tap(
-            app.buttons["operation.Resume"], until: .disappears(app.staticTexts["timer.paused"], failure: "再開しない"),
-            failsOn: timerError(app))
 
+        // 中断できるのは集中の間だけなので、集中の時間が止まっている一時停止中のまま中断する（確かめている間に集中が終わらない）
         tap(app.buttons["operation.Abort"], until: .reads(app, "timer.phase", "待機"), failsOn: timerError(app))
         assertFits(app, inSession + ["timer.idle"], named: "L04-待機")
         tap(app.buttons["operation.RestartFocus"], until: .reads(app, "timer.phase", "集中"), failsOn: timerError(app))
