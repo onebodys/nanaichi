@@ -54,6 +54,7 @@ tester.run("no-impure-domain", rule("no-impure-domain"), {
     reported("const id = () => globalThis.crypto.randomUUID();", randomUUID),
     reported("const id = () => self.crypto.randomUUID();", randomUUID),
     reported("const now = () => window.Date.now();", dateNow),
+    reported("const now = () => global.Date.now();", dateNow),
     // 文字列のキー
     reported('const now = () => Date["now"]();', dateNow),
     reported("const now = () => Date[`now`]();", dateNow),
@@ -238,8 +239,15 @@ tester.run("no-fixed-wait", rule("no-fixed-wait"), {
     "const setTimeout = (run: () => void) => run(); setTimeout(() => {});",
     "const wait = (clock: { setTimeout: (run: () => void) => void }) => clock.setTimeout(() => {});",
     "const scheduler = { wait: async () => {} }; await scheduler.wait(10);",
+    "const globalThis = { setTimeout: (run: () => void) => run() }; globalThis.setTimeout(() => {});",
+    "const window = { scheduler: { wait: async () => {} } }; await window.scheduler.wait(10);",
+    "const global = { setTimeout: () => {} }; const { setTimeout } = global;",
     // 型の位置は待たない
     "let timer: ReturnType<typeof setTimeout> | undefined;",
+    "type Promised = typeof setTimeout.__promisify__;",
+    'import type { TimerOptions } from "node:timers/promises";',
+    'import { type TimerOptions } from "node:timers/promises";',
+    'import type { setTimeout } from "node:timers";',
     'import { setTimeout } from "./fake-timers.ts";',
     'import { setImmediate } from "node:timers";',
     // 引数で受け取った時計から取り出すのはよい
@@ -286,6 +294,54 @@ tester.run("no-fixed-wait", rule("no-fixed-wait"), {
       fixedWait("setTimeout"),
     ),
     reported("await scheduler.wait(50);", fixedWait("scheduler.wait")),
+    reported("await globalThis.scheduler.wait(50);", fixedWait("scheduler.wait")),
+    reported("const { wait } = scheduler;", fixedWait("scheduler.wait")),
+    reported("const { wait: sleep } = globalThis.scheduler;", fixedWait("scheduler.wait")),
     reported("await page.waitForTimeout(500);", fixedWait("waitForTimeout")),
+    reported("await page?.waitForTimeout(500);", fixedWait("waitForTimeout")),
+    // Node の global、文字列のキー、オプショナルチェーン
+    reported(
+      "await new Promise((resolve) => global.setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported("const { setTimeout } = global;", fixedWait("setTimeout")),
+    reported(
+      'await new Promise((resolve) => globalThis["setTimeout"](resolve, 50));',
+      fixedWait("setTimeout"),
+    ),
+    reported(
+      "await new Promise((resolve) => globalThis?.setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    // 式のないテンプレートリテラルの動的 import
+    reported(
+      "const { setTimeout } = await import(`node:timers/promises`);",
+      fixedWait("node:timers/promises"),
+    ),
+    // 型だけの宣言は、グローバルの値を隠さない
+    reported(
+      "type setTimeout = number; await new Promise((resolve) => setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported(
+      'import type { setTimeout } from "./x.ts"; await new Promise((resolve) => setTimeout(resolve, 50));',
+      fixedWait("setTimeout"),
+    ),
+  ],
+});
+
+/** 環境（env）がグローバルとして宣言しているタイマー。宣言（defs）を持たない変数の参照になる */
+const testerWithGlobals = new RuleTester({
+  languageOptions: {
+    parserOptions: { lang: "ts" },
+    globals: { setTimeout: "readonly", setInterval: "readonly" },
+  },
+});
+
+testerWithGlobals.run("no-fixed-wait（環境がグローバルを宣言している）", rule("no-fixed-wait"), {
+  valid: ["const setTimeout = (run: () => void) => run(); setTimeout(() => {});"],
+  invalid: [
+    reported("await new Promise((resolve) => setTimeout(resolve, 50));", fixedWait("setTimeout")),
+    reported("const poll = setInterval(check, 20);", fixedWait("setInterval")),
   ],
 });

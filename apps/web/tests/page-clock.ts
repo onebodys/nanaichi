@@ -74,9 +74,14 @@ export const installPageClock = () => {
 
   /**
    * 画面がやることを終えて手が空くのを待つ。繋がった画面は、開いた知らせを受けたその場で読み込みを始め、
-   * 届いた応答の後始末（時刻を読む・描画する）も手が空く前に終える
+   * 届いた応答の後始末（時刻を読む・描画する・描画のあとの effect で読み込む）も手が空く前に終える。
+   * MessageChannel で決まった数のタスクを譲る形にしないのは、描画から effect、読み込みまでが何タスクに
+   * 分かれるかが React しだいで、譲る数が足りないと読み込みが始まる前に進めてしまうから。
+   * 混んだマシンや見えていないタブでは手が空く時間がなかなか来ないので、`timeout` で待つ上限を決める。
+   * 上限で起きても、落ち着いていなければ（`settled`）進めない
    */
-  const idle = () => new Promise<void>((resolve) => requestIdleCallback(() => resolve()));
+  const idle = () =>
+    new Promise<void>((resolve) => requestIdleCallback(() => resolve(), { timeout: 1000 }));
   const settled = (needsSocket: boolean) => (!needsSocket || openSockets > 0) && inFlight === 0;
   Object.assign(window, {
     __advanceClock: async (ms: number, needsSocket: boolean) => {

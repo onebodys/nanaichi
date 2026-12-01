@@ -53,8 +53,11 @@ const keyName = (key: ESTree.Node, computed: boolean): string | undefined => {
 const memberName = (node: ESTree.MemberExpression): string | undefined =>
   keyName(node.property, node.computed);
 
-/** グローバルを指すオブジェクトの名前。`globalThis.crypto.randomUUID()` も `crypto.randomUUID()` と同じに扱う */
-const globalObjects = new Set(["globalThis", "self", "window"]);
+/**
+ * グローバルを指すオブジェクトの名前。`globalThis.crypto.randomUUID()` も `crypto.randomUUID()` と同じに扱う。
+ * `global` は Node の名前
+ */
+const globalObjects = new Set(["globalThis", "self", "window", "global"]);
 
 /** 式がグローバルの `name` か（`name` そのものか、`globalThis.name`） */
 const isGlobal = (expression: ESTree.Node, name: string, sourceCode: SourceCode): boolean => {
@@ -238,7 +241,7 @@ const promisedTimers = new Set(["timers/promises", "node:timers/promises"]);
 /** グローバルと同じ `setTimeout` / `setInterval` を import で取り出せるモジュール */
 const callbackTimers = new Set(["timers", "node:timers"]);
 
-/** 式がグローバルを指すオブジェクト（`globalThis`・`self`・`window`）か */
+/** 式がグローバルを指すオブジェクト（`globalThis`・`self`・`window`・`global`）か */
 const isGlobalObject = (expression: ESTree.Node, sourceCode: SourceCode): boolean => {
   const node = unwrap(expression);
   return (
@@ -247,6 +250,37 @@ const isGlobalObject = (expression: ESTree.Node, sourceCode: SourceCode): boolea
     isUndeclared(node, node.name, sourceCode)
   );
 };
+
+/** 文字列リテラルか式のないテンプレートリテラルの値。静的に決まらないものは undefined */
+const staticString = (node: ESTree.Node): string | undefined => {
+  if (node.type === "Literal") return typeof node.value === "string" ? node.value : undefined;
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0) {
+    return node.quasis[0]?.value.cooked ?? undefined;
+  }
+  return undefined;
+};
+
+/** 型だけの import（`import type { X }`・`import { type X }` だけのもの）か。実行時には何も取り出さない */
+const isTypeOnlyImport = (node: ESTree.ImportDeclaration): boolean =>
+  node.importKind === "type" ||
+  (node.specifiers.length > 0 &&
+    node.specifiers.every(
+      (specifier) => specifier.type === "ImportSpecifier" && specifier.importKind === "type",
+    ));
+
+/** 識別子が `typeof setTimeout` や `typeof setTimeout.__promisify__` の型の位置にあるか */
+const isInTypeQuery = (identifier: ESTree.Node): boolean => {
+  let node = identifier.parent;
+  while (node?.type === "TSQualifiedName") node = node.parent;
+  return node?.type === "TSTypeQuery";
+};
+
+/**
+ * 参照がグローバルの名前を指しているか。宣言されていないか、型だけの宣言しか指していない（`isUndeclared` と同じ見方）。
+ * 環境（env）がグローバルとして宣言している変数は宣言（defs）を持たない
+ */
+const refersToGlobal = ({ resolved }: Scope["references"][number]): boolean =>
+  resolved === null || resolved.defs.every((def) => isTypeOnlyDefinition(def));
 
 const fixedWaitMessage = (what: string) =>
   `テストは固定の時間を待たない。${what} を使わず、届いたこと・終わったことを待つか、時計を持たない偽物に替える（AGENTS.md §1）。どうしても要る行は、その行で抑制して理由を書く`;
@@ -269,17 +303,17 @@ const noFixedWait = defineRule({
     const { sourceCode } = context;
     /** `timers/promises` の import と、`timers` の動的 import（取り出す名前が見えない） */
     const reportSource = (node: ESTree.Node, source: ESTree.Node, dynamic: boolean) => {
-      if (source.type !== "Literal" || typeof source.value !== "string") return;
-      if (!promisedTimers.has(source.value) && !(dynamic && callbackTimers.has(source.value))) {
-        return;
-      }
-      context.report({ node, message: fixedWaitMessage(source.value) });
+      const module = staticString(source);
+      if (module === undefined) return;
+      if (!promisedTimers.has(module) && !(dynamic && callbackTimers.has(module))) return;
+      context.report({ node, message: fixedWaitMessage(module) });
     };
     /** `import { setTimeout as sleep } from "node:timers"` や `import * as timers from "node:timers"` */
     const reportTimerImports = (node: ESTree.ImportDeclaration) => {
       const source = node.source.value;
       if (typeof source !== "string" || !callbackTimers.has(source)) return;
       for (const specifier of node.specifiers) {
+        if (specifier.type === "ImportSpecifier" && specifier.importKind === "type") continue;
         if (specifier.type !== "ImportSpecifier") {
           context.report({ node: specifier, message: fixedWaitMessage(source) });
           continue;
@@ -290,33 +324,35 @@ const noFixedWait = defineRule({
         }
       }
     };
-    /** `const { setTimeout: sleep } = globalThis` のような分割代入で、グローバルから取り出すタイマー */
+    /**
+     * 分割代入で、グローバルから取り出すタイマー（`const { setTimeout: sleep } = globalThis`）と、
+     * Workers の `scheduler` から取り出す `wait`（`const { wait } = scheduler`）
+     */
     const reportDestructured = (pattern: ESTree.Node, value: ESTree.Node | null | undefined) => {
       if (pattern.type !== "ObjectPattern" || value == null) return;
-      if (!isGlobalObject(value, sourceCode)) return;
+      const waits = isGlobalObject(value, sourceCode)
+        ? new Map(timers.map((name) => [name, name]))
+        : isGlobal(value, "scheduler", sourceCode)
+          ? new Map([["wait", "scheduler.wait"]])
+          : new Map<string, string>();
       for (const property of pattern.properties) {
         if (property.type !== "Property") continue;
         const name = keyName(property.key, property.computed);
-        if (name !== undefined && timers.includes(name)) {
-          context.report({ node: property, message: fixedWaitMessage(name) });
-        }
+        const what = name === undefined ? undefined : waits.get(name);
+        if (what !== undefined) context.report({ node: property, message: fixedWaitMessage(what) });
       }
     };
     return {
-      // 呼び出しだけでなく、`promisify(setTimeout)` のような参照も止める。宣言されていない名前の参照は
-      // グローバルのスコープの `through` に集まる。環境（env）がグローバルとして宣言しているときは、その変数の参照を見る
-      Program: (node) => {
-        const globalScope = sourceCode.getScope(node);
-        for (const name of timers) {
-          const declared = globalScope.set.get(name);
-          const references = [
-            ...globalScope.through.filter((reference) => reference.identifier.name === name),
-            ...(declared !== undefined && declared.defs.length === 0 ? declared.references : []),
-          ];
-          for (const { identifier } of references) {
+      // 呼び出しだけでなく、`promisify(setTimeout)` のような参照も止める。参照はどれかのスコープの
+      // `references` に1回ずつ入る。プロパティのキー（`clock.setTimeout`）は参照にならない
+      Program: () => {
+        for (const scope of sourceCode.scopeManager.scopes) {
+          for (const reference of scope.references) {
+            const { identifier } = reference;
+            if (!timers.includes(identifier.name) || !refersToGlobal(reference)) continue;
             // `ReturnType<typeof setTimeout>` のような型の位置は待たない
-            if (identifier.parent.type === "TSTypeQuery") continue;
-            context.report({ node: identifier, message: fixedWaitMessage(name) });
+            if (isInTypeQuery(identifier)) continue;
+            context.report({ node: identifier, message: fixedWaitMessage(identifier.name) });
           }
         }
       },
@@ -340,6 +376,7 @@ const noFixedWait = defineRule({
       AssignmentExpression: (node) => reportDestructured(node.left, node.right),
       AssignmentPattern: (node) => reportDestructured(node.left, node.right),
       ImportDeclaration: (node) => {
+        if (isTypeOnlyImport(node)) return;
         reportSource(node, node.source, false);
         reportTimerImports(node);
       },

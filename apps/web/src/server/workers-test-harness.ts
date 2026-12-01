@@ -174,22 +174,30 @@ export const eventually = <T>(assertion: () => T | Promise<T>): Promise<T> =>
  * `flush` は、それまでに UserDO がこの接続へ送った同期メッセージがすべて届くのを待つ。`ping` を送り、`pong` が
  * 返るのを待つ。UserDO は要求に応える前に同期メッセージを送り（user-do.ts の `#execute`）、WebSocket は送った順に
  * 届くので、`pong` より前に送られたものは `pong` より先に届いている。「届かない」ことを確かめるときも、
- * 時間を区切って待たずにこの出来事を待つ（Issue #132）
+ * 時間を区切って待たずにこの出来事を待つ（Issue #132）。`pong` が届く前に接続が切れたら、テストの時間の上限まで
+ * 待たずにその場で失敗する
  */
 export const listenSync = (ws: WebSocket) => {
   const received: Array<string> = [];
-  const waitingPongs: Array<() => void> = [];
+  const waitingPongs: Array<Readonly<{ resolve: () => void; reject: (error: Error) => void }>> = [];
   ws.addEventListener("message", (event) => {
     const data = typeof event.data === "string" ? event.data : "(binary)";
     if (data === "pong") {
-      waitingPongs.shift()?.();
+      waitingPongs.shift()?.resolve();
       return;
     }
     received.push(data);
   });
+  const failWaiting = (reason: string) => () => {
+    for (const { reject } of waitingPongs.splice(0)) {
+      reject(new Error(reason));
+    }
+  };
+  ws.addEventListener("close", failWaiting("pong が届く前に同期の WebSocket が閉じた"));
+  ws.addEventListener("error", failWaiting("pong が届く前に同期の WebSocket でエラーが起きた"));
   const flush = () =>
-    new Promise<void>((resolve) => {
-      waitingPongs.push(resolve);
+    new Promise<void>((resolve, reject) => {
+      waitingPongs.push({ resolve, reject });
       ws.send("ping");
     });
   return { received, flush };

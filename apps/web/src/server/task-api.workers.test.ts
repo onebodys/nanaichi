@@ -141,16 +141,17 @@ const replaceJudgeWith = (judge: JudgeCompletedTasks) =>
   });
 
 /**
- * 記入のあとに UserDO が始めたジャーナルからの完了が、すべて終わるのを待つ。判断モデルを呼ばないこと・
- * 呼び直さないことを確かめるときも、時間を区切って待たずにこの出来事を待つ（Issue #132）
+ * 判断モデルを差し替えてから書いた `written` 件の記入について、UserDO が始めたジャーナルからの完了が
+ * すべて終わるのを待つ。判断モデルを呼ばないこと・呼び直さないことを確かめるときも、時間を区切って待たずに
+ * この出来事を待つ（Issue #132）
  */
-const completionsFinished = async () => {
+const completionsFinished = async (written = 1) => {
   if (startedWork === undefined) {
     throw new Error("先に replaceJudge で判断モデルを差し替える");
   }
   const works = startedWork.mock.calls.map(([work]) => work);
-  // 見張れていなければ何も待たずに通ってしまうので、始まった仕事があることも確かめる
-  expect(works.length).toBeGreaterThan(0);
+  // 見張れていない仕事があると、それを待たずに通ってしまうので、書いた記入の数だけ始まったことも確かめる
+  expect(works).toHaveLength(written);
   await Promise.all(works);
 };
 
@@ -532,7 +533,7 @@ describe("ジャーナルからの完了", () => {
     await writeEntry("ログイン画面のバグ修正が完了した", entryId);
     await eventually(() => expect(calls).toHaveLength(1));
     await writeEntry("ログイン画面のバグ修正が完了した", entryId);
-    await completionsFinished();
+    await completionsFinished(2);
 
     expect(calls).toHaveLength(1);
   });
