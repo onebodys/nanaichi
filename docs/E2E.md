@@ -164,8 +164,8 @@ pnpm dev:portless                            # → https://<ブランチ名>.nan
 e2e は macOS のネイティブアプリを動かせないので、Mac アプリ（`apps/apple/`）の画面は XCUITest で確かめる。iPhone のアプリ（`apps/apple/NanaichiPhone`）は、XCUITest と e2e（`@e2e-dev/mobile`）の両方で iOS のシミュレーターの上で確かめる。
 
 - iPhone の e2e は `apps/apple/e2e`（pnpm のパッケージ `apple-e2e`）にある。`sh apps/apple/scripts/e2e.sh` で、デバッグのビルドを作ってシミュレーター（`IPHONE_SIMULATOR` で名前を選べる。なければ iPhone 17）に入れ、`e2e run` を走らせる。引数は `e2e run` にそのまま渡す（`sh apps/apple/scripts/e2e.sh tests/one-round.e2e.ts`）。撮った画面は `apps/apple/e2e/.e2e/screenshots/` に、trace は `apps/apple/e2e/.e2e/results/` に書き出す。起動したシミュレーターは終わったあとに止める
-- e2e がアプリを開く agent-device は、起動の環境変数を渡せず、引数だけを渡せる。そこで e2e は、XCUITest と同じ起動のしかた（下の `NANAICHI_*`）を `-NANAICHI_TIME_SCALE 8` の形の引数で渡す（`apps/apple/e2e/e2e.config.ts` の `launchArguments`）。アプリのデバッグのビルドは、環境変数と引数の両方を読む（`ProcessInfo.debugLaunchEnvironment`）
-- agent-device は終わっても常駐し、シミュレーターの中の XCTest のランナー（`xcodebuild`）を動かし続ける。スクリプトは状態の置き場所（`AGENT_DEVICE_HOME`）をワークツリーごとの `apps/apple/e2e/.agent-device` に分け、終わったらその常駐を止める。初回はランナーのビルドに数分かかり、次からはそこに残ったものを使う
+- e2e がアプリを開く agent-device は、起動の環境変数を渡せず、引数だけを渡せる。そこで e2e は、XCUITest と同じ起動のしかた（下の `NANAICHI_*`）を `-NANAICHI_TIME_SCALE 8` の形の引数で渡す（`apps/apple/e2e/e2e.config.ts` の `launchArguments`）。アプリのデバッグのビルドは、環境変数と引数の両方を読む（`ProcessInfo.debugLaunchEnvironment`）。e2e は `NANAICHI_NOTIFICATION=0` で通知を出さない設定にして始める。開始したときに通知の許可を求める OS の画面が出ると、その間 agent-device は画面を読めず、`device.alert` で許可するのも安定しなかったため
+- agent-device は終わっても常駐し、シミュレーターの中の XCTest のランナー（`xcodebuild`）を動かし続ける。スクリプトは常駐の状態の置き場所（`AGENT_DEVICE_STATE_DIR`）をワークツリーごとの `apps/apple/e2e/.agent-device` に分け、終わったらその常駐を止める（止めるとランナーも止まる）。初回はランナーのビルドに数分かかる
 - CI の `iphone-e2e` ジョブは、PR で `apps/apple/` が変わったときに走り、結果の要約を Step Summary に、画面の一覧（`screenshots-iphone-e2e.html`）へのリンクを PR にコメントする
 
 - `sh apps/apple/scripts/ui-test.sh` で、`apps/apple/project.yml` から Xcode のプロジェクトを作り直し、Mac のアプリの XCUITest を走らせる。`sh apps/apple/scripts/ui-test.sh iphone` なら iPhone のアプリを、入っている iPhone のシミュレーターのうちいちばん新しい OS のもの（`IPHONE_SIMULATOR` で名前を選べる）で走らせる。XcodeGen（`brew install xcodegen`）と Xcode が要る。Xcode は `DEVELOPER_DIR` か `xcode-select` のものを使う。iOS のシミュレーターがなければ `xcodebuild -downloadPlatform iOS` で入れる

@@ -37,6 +37,9 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
     override init() {
         let launch = LaunchConfiguration.current()
         let alertSettings = AlertSettingsStore()
+        #if DEBUG
+            applyDebugNotificationSetting(ProcessInfo.processInfo.debugLaunchEnvironment, to: alertSettings)
+        #endif
         let alert = PhaseAlertPlayer()
         device = DeviceBackend(location: launch.database, clock: launch.clock.now)
         let watch = WatchRelay()
@@ -164,6 +167,18 @@ private func reusesSavedRecordStoreTags(_ database: DeviceDatabaseLocation) -> B
     #endif
     return true
 }
+
+#if DEBUG
+    /// `NANAICHI_NOTIFICATION` が `0` なら、通知を出さない設定で開き、開始したときに通知の許可を求めない。iPhone の e2e
+    /// （`apps/apple/e2e`）は、許可を求める OS の画面が出ている間は画面を読めず、許可の操作も安定しないので、これで始める
+    @MainActor
+    private func applyDebugNotificationSetting(_ environment: [String: String], to store: AlertSettingsStore) {
+        guard environment["NANAICHI_NOTIFICATION"] == "0" else { return }
+        var settings = store.settings
+        settings.notification = false
+        store.change(settings)
+    }
+#endif
 
 /// XCUITest がダークの見た目を撮るための明るさ（`NANAICHI_APPEARANCE`）。デバッグのビルドにだけある
 private func debugColorScheme() -> ColorScheme? {

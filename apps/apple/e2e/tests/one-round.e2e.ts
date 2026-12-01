@@ -1,5 +1,5 @@
 import { copyFile, mkdir } from "node:fs/promises";
-import { test, type Device } from "@e2e-dev/mobile";
+import { test } from "@e2e-dev/mobile";
 import { expect, type App, type Screen } from "e2e";
 
 /** 撮った画面の置き場所。CI が apps/web/scripts/screenshot-gallery.ts でここから一覧の HTML を作る */
@@ -15,23 +15,6 @@ const capture = async (app: App, name: string) => {
   await copyFile(path, `${SCREENSHOT_DIR}/${name}.png`);
 };
 
-/**
- * 初めて開始したときに出る、通知の許可を求める OS の画面で許可する。テストの初めにアプリを入れ直すので、いつも出る。
- * 開始してから出るまでに十数秒かかることがある。出ている間は画面の要素を読めず（agent-device の snapshot が失敗する）、
- * expect で待てないので、30秒まで1秒ごとに許可し直す。出る前の失敗も report.json に device.alert の失敗として残る
- */
-const allowNotifications = async (device: Device) => {
-  for (let waited = 0; ; waited += 1_000) {
-    try {
-      await device.alert("accept");
-      return;
-    } catch (error) {
-      if (waited >= 30_000) throw error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
-};
-
 /** ジャーナルに入って自動で開いた記入のシートを、書かずに閉じる */
 const closeJournalSheet = async (screen: Screen) => {
   const close = screen.getByTestId("journal.close");
@@ -44,12 +27,10 @@ const closeJournalSheet = async (screen: Screen) => {
 test(
   "この端末の記録先で1ラウンドを進め、ジャーナルを記入して終了するとまとめに記入が数えられる",
   { timeout: 15 * 60 * 1000 },
-  async ({ app, device, screen }) => {
+  async ({ app, screen }) => {
     const phase = screen.getByTestId("timer.phase");
     const position = screen.getByTestId("timer.position");
 
-    // 入れ直して通知の許可を答えていない状態に戻す（シミュレーターでは通知の許可を前もって与えられない。simctl privacy が断る）
-    await device.installApp(undefined, { reinstall: true });
     await app.open();
     const start = screen.getByTestId("timer.start");
     await expect(start).toBeVisible({ timeout: 30_000 });
@@ -57,7 +38,6 @@ test(
 
     await start.tap();
     await expect(phase).toHaveText("集中");
-    await allowNotifications(device);
     await expect(position).toHaveText("1ラウンド目・1セット目");
     await capture(app, "02-集中中");
 

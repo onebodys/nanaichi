@@ -9,18 +9,18 @@
 # なければ同じ名前の機種で作る。このスクリプトが起動したシミュレーターだけを、通っても落ちても終わったあとに止める。
 #
 # e2e は agent-device でシミュレーターを動かす。agent-device は終わっても常駐し、シミュレーターの中で XCTest の
-# ランナー（xcodebuild）を動かし続けるので、状態の置き場所（AGENT_DEVICE_HOME）をこのワークツリーの e2e/.agent-device に
-# 分け、終わったらその常駐だけを止める。ランナーのビルドもそこに残り、次からは作り直さない
+# ランナー（xcodebuild）を動かし続けるので、常駐の状態の置き場所（AGENT_DEVICE_STATE_DIR）をこのワークツリーの
+# e2e/.agent-device に分け、終わったらその常駐だけを止める（止めるとランナーも止まる）
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
 
 name=${IPHONE_SIMULATOR:-iPhone 17}
-export AGENT_DEVICE_HOME="$root/e2e/.agent-device"
+export AGENT_DEVICE_STATE_DIR="$root/e2e/.agent-device"
 
 booted=
 cleanup() {
-  daemon="$AGENT_DEVICE_HOME/daemon.json"
+  daemon="$AGENT_DEVICE_STATE_DIR/daemon.json"
   if [ -f "$daemon" ]; then
     pid=$(jq -r '.pid // empty' "$daemon")
     if [ -n "$pid" ]; then
@@ -72,7 +72,7 @@ xcodebuild build \
   -destination "platform=iOS Simulator,id=$udid" \
   -derivedDataPath .e2e-build \
   -quiet
-# ビルドしたアプリ（e2e.config.ts の appPath）は、テストが入れ直す
+xcrun simctl install "$udid" .e2e-build/Build/Products/Debug-iphonesimulator/nanaichi.app
 
 cd e2e
 rm -rf .e2e/screenshots
