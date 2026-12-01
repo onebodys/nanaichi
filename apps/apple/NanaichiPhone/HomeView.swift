@@ -53,7 +53,7 @@ struct HomeView: View {
         // ジャーナルのフェーズに入ったら、すぐ書けるよう記入のシートを開く（Web で入力欄にカーソルを置くのに当たる）。
         // 閉じても、鉛筆のボタンからまた開ける
         .onChange(of: timer.view.journalPhase) { _, phase in
-            if phase != nil, !presentingOther, false { showsJournal = true }
+            if phase != nil, !presentingOther { showsJournal = true }
         }
         // セッション中は画面の自動消灯を防ぐ（docs/PRODUCT.md「タイマー」）
         .onChange(of: timer.view.isInSession, initial: true) { _, inSession in
