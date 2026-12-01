@@ -3,8 +3,9 @@ import { APIError } from "better-auth/api";
 import { bearer, jwt } from "better-auth/plugins";
 import { mcp } from "@better-auth/mcp";
 import { Allowlist } from "../domain/allowlist.ts";
+import { signAppleClientSecret } from "./apple-client-secret.ts";
 import { servesMcpOn } from "./base-url.ts";
-import type { AuthConfig } from "./env.ts";
+import type { AppleSignIn, AppleSigningKey, AuthConfig } from "./env.ts";
 
 /**
  * 許可リストに無いメールアドレスのユーザーを作らせない（Issue #2 の完了条件）。
@@ -45,6 +46,41 @@ const acceptBearerToken = () => {
   } satisfies BetterAuthPlugin;
 };
 
+/**
+ * Apple のログインの画面の origin。Apple はログインを終えると、この origin のページから
+ * `/api/auth/callback/apple` へフォームを POST して戻す（`response_mode=form_post`）。その POST に cookie が
+ * 載っていると Better Auth は Origin を確かめるので、信頼する origin に入れる
+ */
+export const APPLE_SIGN_IN_ORIGIN = "https://appleid.apple.com";
+
+/**
+ * Apple のログイン（ADR 0036）。client secret は、Better Auth がインスタンスを作るときに呼ぶこの関数の中で
+ * .p8 の鍵から作る（設定を非同期で作る形）。鍵を読めないなどで作れなくても、インスタンスを作れなくなって
+ * Google のログインまで止まらないよう、Apple のログインだけを出さない
+ */
+const appleProvider = (key: AppleSigningKey) => async () => {
+  try {
+    return { clientId: key.clientId, clientSecret: await signAppleClientSecret(key, new Date()) };
+  } catch (error) {
+    // jose のエラーの文面に鍵が入ることはないが、念のため種類だけを出す
+    console.error("Apple の client secret を作れないので、Apple のログインを出さない", {
+      error: error instanceof Error ? error.name : typeof error,
+      howToFix: "APPLE_PRIVATE_KEY に .p8 の中身をそのまま登録し直す（docs/SETUP.md）",
+    });
+    return { clientId: key.clientId, clientSecret: "", enabled: false };
+  }
+};
+
+/** Apple の secret を登録していない環境（ローカル・PR のプレビュー・テスト）では、Apple のログインを出さない */
+const appleProviderOf = (apple: AppleSignIn) => {
+  switch (apple.kind) {
+    case "Unconfigured":
+      return {};
+    case "Configured":
+      return { apple: appleProvider(apple.key) };
+  }
+};
+
 /** MCP サーバーのパス（mcp-routes.ts）。アクセストークンはこの URL に宛てて発行する */
 export const MCP_PATH = "/api/mcp";
 
@@ -71,8 +107,8 @@ export const createAuth = (config: AuthConfig, baseURL: string) =>
     secret: config.secret,
     // ホストはリクエストごとに base-url.ts が許可リストと突き合わせて決める。
     baseURL,
-    trustedOrigins: [baseURL],
-    // ログインは Google だけ。メール+パスワードは使わない。
+    trustedOrigins: [baseURL, APPLE_SIGN_IN_ORIGIN],
+    // ログインは Google と Apple。メール+パスワードは使わない。
     emailAndPassword: { enabled: false },
     socialProviders: {
       google: {
@@ -80,10 +116,19 @@ export const createAuth = (config: AuthConfig, baseURL: string) =>
         clientSecret: config.googleClientSecret,
         prompt: "select_account",
       },
+      ...appleProviderOf(config.apple),
     },
+    // 同じメールアドレスで Google と Apple から入ると、同じユーザーにつなぐ（ADR 0036）。つなぐのは、ログイン先と
+    // 作ってあるユーザーの両方がメールアドレスを確かめ済み（email_verified）のときだけ（Better Auth の既定）。
+    // Apple の「メールを非公開」の中継用のアドレスはどのユーザーとも一致しないので、新しいユーザーとして作ろうとし、
+    // 許可リストに無ければ断られる。つなぐための画面は作らない
+    account: { accountLinking: { enabled: true } },
     databaseHooks: {
       user: { create: { before: guardUserCreation(config.allowlist) } },
     },
+    // Better Auth はテストの中（NODE_ENV=test）では Origin と CSRF の確かめを既定で止める。本番と同じに確かめさせ、
+    // テストで Apple のフォームの POST（`APPLE_SIGN_IN_ORIGIN`）を受けることを確かめられるようにする。本番では既定と同じ
+    advanced: { disableOriginCheck: false },
     // jwt プラグインの `/token`（セッションから JWT を作る）は使わない。MCP のトークンは OAuth の `/oauth2/token` で出す
     disabledPaths: ["/token"],
     plugins: [

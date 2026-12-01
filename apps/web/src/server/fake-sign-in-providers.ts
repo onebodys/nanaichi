@@ -1,0 +1,279 @@
+import { decodeProtectedHeader, exportPKCS8, generateKeyPair, jwtVerify, UnsecuredJWT } from "jose";
+import { vi } from "vite-plus/test";
+import { APPLE_CLIENT_SECRET_AUDIENCE } from "./apple-client-secret.ts";
+import { APPLE_SIGN_IN_ORIGIN } from "./auth.ts";
+
+/**
+ * Google と Apple のログイン（ADR 0036）を、本物につながずにテストで歩くための偽物。
+ *
+ * ログインの画面で人がアカウントを選ぶところと、トークンのエンドポイント（Better Auth がサーバーから
+ * コードを引き換える先）だけを差し替える。Better Auth の state の確かめ、Apple のフォームの POST を GET に
+ * 直すリダイレクト、ユーザーを作る・つなぐところ、許可リストは本物のまま通る。
+ * トークンのエンドポイントは Better Auth が `globalThis.fetch` で呼ぶので、そこだけを横取りする
+ * （miniflare の D1 は undici で通信するので影響しない）。
+ */
+
+/** auth-test-harness.ts の GOOGLE_CLIENT_ID */
+const GOOGLE_CLIENT_ID = "test-google-client-id";
+const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+const APPLE_TOKEN_ENDPOINT = "https://appleid.apple.com/auth/token";
+
+const APPLE_CLIENT_ID = "app.nanaichi.test";
+const APPLE_TEAM_ID = "TEAM123456";
+const APPLE_KEY_ID = "KEY1234567";
+
+export type Provider = "google" | "apple";
+
+/** ログイン先でログインした人。`sub` はログイン先がその人に振る ID */
+export type Identity = Readonly<{
+  sub: string;
+  email: string;
+  /** Apple の「メールを非公開」を選んだ。メールアドレスは中継用のもの */
+  privateEmail?: boolean;
+}>;
+
+export type FakeSignInProviders = Readonly<{
+  /** Apple を設定した環境にする secret（`startAuthHarness` に渡す） */
+  appleBindings: Readonly<Pick<Env, "APPLE_CLIENT_ID" | "APPLE_TEAM_ID" | "APPLE_KEY_ID">> & {
+    readonly APPLE_PRIVATE_KEY: string;
+  };
+  /**
+   * ログイン先の画面で `identity` がログインし終え、ブラウザをこのサーバーへ戻すところ。
+   * `authorizationURL` は、ログイン先へ送られたときの URL
+   */
+  signInAt: (browser: Browser, authorizationURL: URL, identity: Identity) => Promise<URL>;
+}>;
+
+/** リクエストを送る先（auth-test-harness.ts の `request`） */
+type SendRequest = (path: string, init?: RequestInit) => Promise<Response>;
+
+type Cookie = Readonly<{ name: string; value: string; path: string }>;
+
+/**
+ * cookie を持ち、同じサーバーの `/api/` へのリダイレクトをたどるブラウザ。
+ * cookie はすべて SameSite=Lax（Better Auth と native-auth-routes.ts）なので、トップレベルの GET と
+ * 同じサイトからの POST にだけ載せ、ほかのサイトのページからの POST には載せない
+ */
+export type Browser = Readonly<{
+  /** トップレベルで開き、リダイレクトをたどる。止まった先（画面・アプリのスキーム・ほかのサイト）を返す */
+  open: (path: string) => Promise<URL>;
+  /** このサーバーのページから API を呼ぶ（画面の `authClient` と同じ。Origin を付ける） */
+  fetchFromPage: (path: string, init: RequestInit) => Promise<Response>;
+  /** ほかのサイト（`origin`）のページからフォームを POST し、リダイレクトをたどる */
+  submitFormFrom: (origin: string, path: string, fields: Record<string, string>) => Promise<URL>;
+  /** いま持っている cookie の名前 */
+  cookieNames: () => ReadonlyArray<string>;
+}>;
+
+/** auth-test-harness.ts の ORIGIN */
+const ORIGIN = "http://localhost:5173";
+
+const isExpired = (attributes: ReadonlyArray<string>): boolean =>
+  attributes.some((attribute) => /^max-age=0$/i.test(attribute.trim()));
+
+export const openBrowser = (request: SendRequest): Browser => {
+  const jar = new Map<string, Cookie>();
+
+  const keep = (res: Response) => {
+    for (const header of res.headers.getSetCookie()) {
+      const [pair = "", ...attributes] = header.split(";");
+      const name = pair.slice(0, pair.indexOf("="));
+      const value = pair.slice(pair.indexOf("=") + 1);
+      const path =
+        attributes
+          .map((attribute) => attribute.trim())
+          .find((attribute) => attribute.toLowerCase().startsWith("path="))
+          ?.slice("path=".length) ?? "/";
+      if (isExpired(attributes) || value === "") {
+        jar.delete(name);
+      } else {
+        jar.set(name, { name, value, path });
+      }
+    }
+  };
+
+  const cookieFor = (path: string): string =>
+    [...jar.values()]
+      .filter((cookie) => path.startsWith(cookie.path))
+      .map((cookie) => `${cookie.name}=${cookie.value}`)
+      .join("; ");
+
+  const withCookie = (path: string, headers: HeadersInit = {}): Headers => {
+    const merged = new Headers(headers);
+    const cookie = cookieFor(path);
+    if (cookie !== "") {
+      merged.set("cookie", cookie);
+    }
+    return merged;
+  };
+
+  /** 同じサーバーの `/api/` へのリダイレクトだけをたどる。画面のパスとアプリのスキームとほかのサイトで止まる */
+  const follow = async (res: Response): Promise<URL> => {
+    keep(res);
+    const location = new URL(res.headers.get("location") ?? "", ORIGIN);
+    if (
+      res.status !== 302 ||
+      location.origin !== ORIGIN ||
+      !location.pathname.startsWith("/api/")
+    ) {
+      return location;
+    }
+    const path = `${location.pathname}${location.search}`;
+    return follow(await request(path, { headers: withCookie(path), redirect: "manual" }));
+  };
+
+  return {
+    open: async (path) =>
+      follow(await request(path, { headers: withCookie(path), redirect: "manual" })),
+    fetchFromPage: async (path, init) => {
+      const headers = withCookie(path, init.headers);
+      headers.set("origin", ORIGIN);
+      const res = await request(path, { ...init, headers, redirect: "manual" });
+      keep(res);
+      return res;
+    },
+    submitFormFrom: async (origin, path, fields) =>
+      follow(
+        await request(path, {
+          method: "POST",
+          // ほかのサイトからのトップレベルの POST なので、SameSite=Lax の cookie は載らない
+          headers: {
+            origin,
+            "content-type": "application/x-www-form-urlencoded",
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "navigate",
+            "sec-fetch-dest": "document",
+          },
+          body: new URLSearchParams(fields).toString(),
+          redirect: "manual",
+        }),
+      ),
+    cookieNames: () => [...jar.keys()],
+  };
+};
+
+const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
+
+/** Better Auth はトークンのエンドポイントから受けた id_token の署名を確かめずに読むので、署名は付けない */
+const idTokenOf = (provider: Provider, identity: Identity): string => {
+  const now = seconds(new Date());
+  switch (provider) {
+    case "google":
+      return new UnsecuredJWT({
+        iss: "https://accounts.google.com",
+        aud: GOOGLE_CLIENT_ID,
+        sub: identity.sub,
+        email: identity.email,
+        email_verified: true,
+        name: "Google の名前",
+        iat: now,
+        exp: now + 3600,
+      }).encode();
+    case "apple":
+      // Apple は email_verified と is_private_email を文字列で送ることがある
+      return new UnsecuredJWT({
+        iss: APPLE_SIGN_IN_ORIGIN,
+        aud: APPLE_CLIENT_ID,
+        sub: identity.sub,
+        email: identity.email,
+        email_verified: "true",
+        is_private_email: identity.privateEmail === true ? "true" : "false",
+        iat: now,
+        exp: now + 600,
+      }).encode();
+  }
+};
+
+const fail = (error: string) => Response.json({ error }, { status: 400 });
+
+/**
+ * 偽の Google と Apple を用意し、`globalThis.fetch` のうちトークンのエンドポイントへのものだけを横取りする。
+ * テストの `afterEach` で `vi.restoreAllMocks()` を呼んで戻す
+ */
+export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
+  const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+  const issued = new Map<string, Readonly<{ provider: Provider; identity: Identity }>>();
+
+  /**
+   * Apple が受ける client secret か。Apple の文書（Creating a client secret）の形で、この鍵で署名してあるか。
+   * 違えば本物と同じく invalid_client で断るので、ログインのテストは client secret の作り方の誤りでも落ちる
+   */
+  const isAppleClientSecret = async (secret: string): Promise<boolean> => {
+    try {
+      const { payload } = await jwtVerify(secret, publicKey, {
+        algorithms: ["ES256"],
+        issuer: APPLE_TEAM_ID,
+        subject: APPLE_CLIENT_ID,
+        audience: APPLE_CLIENT_SECRET_AUDIENCE,
+      });
+      return decodeProtectedHeader(secret).kid === APPLE_KEY_ID && payload.exp !== undefined;
+    } catch {
+      return false;
+    }
+  };
+
+  const tokenEndpoint = async (provider: Provider, request: Request) => {
+    const form = new URLSearchParams(await request.text());
+    const clientSecret = form.get("client_secret") ?? "";
+    if (provider === "apple" && !(await isAppleClientSecret(clientSecret))) {
+      return fail("invalid_client");
+    }
+    // コードは1回だけ引き換えられる
+    const code = form.get("code") ?? "";
+    const grant = issued.get(code);
+    issued.delete(code);
+    if (grant === undefined || grant.provider !== provider) {
+      return fail("invalid_grant");
+    }
+    return Response.json({
+      access_token: `access-${code}`,
+      token_type: "Bearer",
+      expires_in: 3600,
+      id_token: idTokenOf(provider, grant.identity),
+    });
+  };
+
+  const realFetch = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    switch (request.url) {
+      case GOOGLE_TOKEN_ENDPOINT:
+        return tokenEndpoint("google", request);
+      case APPLE_TOKEN_ENDPOINT:
+        return tokenEndpoint("apple", request);
+      default:
+        return realFetch(input, init);
+    }
+  });
+
+  return {
+    appleBindings: {
+      APPLE_CLIENT_ID,
+      APPLE_TEAM_ID,
+      APPLE_KEY_ID,
+      APPLE_PRIVATE_KEY: await exportPKCS8(privateKey),
+    },
+    signInAt: async (browser, authorizationURL, identity) => {
+      const provider: Provider =
+        authorizationURL.origin === APPLE_SIGN_IN_ORIGIN ? "apple" : "google";
+      const code = `${provider}-code-${crypto.randomUUID()}`;
+      issued.set(code, { provider, identity });
+      const state = authorizationURL.searchParams.get("state") ?? "";
+      const redirectURI = new URL(authorizationURL.searchParams.get("redirect_uri") ?? "");
+      const callbackPath = redirectURI.pathname;
+      switch (provider) {
+        case "google":
+          // Google はトップレベルの GET で戻す
+          return browser.open(`${callbackPath}?${new URLSearchParams({ code, state }).toString()}`);
+        case "apple":
+          // Apple は自分のページからフォームを POST して戻す（`response_mode=form_post`）。
+          // 名前は、その人が初めてログインしたときだけ `user` に載る
+          return browser.submitFormFrom(APPLE_SIGN_IN_ORIGIN, callbackPath, {
+            code,
+            state,
+            user: JSON.stringify({ name: { firstName: "Nana", lastName: "Ichi" } }),
+          });
+      }
+    },
+  };
+};

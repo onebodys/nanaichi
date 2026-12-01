@@ -10,6 +10,11 @@ BETTER_AUTH_SECRET=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 
+# Apple のログイン（APPLE_CLIENT_ID / APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY）はここに書かない。
+# Apple は戻り先に localhost を登録できないので、ローカルでは Apple のログインは通らない。
+# 書かなければ Apple のボタンは「ログインを始められませんでした。」になり、Google とテスト用のログインはそのまま使える。
+# 本番は docs/SETUP.md の「Sign in with Apple」の手順で4つをまとめて登録する（ADR 0036）。
+
 # 登録を許可するメールアドレス（カンマ区切り）。PII なので secret として登録する。
 # 空にすると誰もログインできない。
 # 本番は `wrangler secret put ALLOWED_EMAILS`。
