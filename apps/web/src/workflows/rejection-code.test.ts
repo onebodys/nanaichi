@@ -33,6 +33,11 @@ const cases: ReadonlyArray<Readonly<{ scene: string; error: WorkflowError; code:
       code: "NO_SESSION_IN_PROGRESS",
     },
     {
+      scene: "操作したセッションとは別のセッションが開いているとき",
+      error: { kind: "AnotherSessionInProgress" },
+      code: "ANOTHER_SESSION_IN_PROGRESS",
+    },
+    {
       scene: "休憩中に中断したとき",
       error: { kind: "OperationRejected", operation: "Abort", at: new Date(0), during: "Break" },
       code: "OPERATION_REJECTED",

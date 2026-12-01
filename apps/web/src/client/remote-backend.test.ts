@@ -153,18 +153,18 @@ describe("セッションの開始", () => {
 });
 
 describe("セッションへの操作", () => {
-  test("操作イベントの ID と操作の種類を本文に入れて POST /api/session/commands を呼ぶ", async () => {
+  test("操作イベントの ID と操作の種類と操作するセッションを本文に入れて POST /api/session/commands を呼ぶ", async () => {
     const { client, paths, requests } = respondWith(
       200,
       Session.snapshot(started, at(1), revision),
     );
 
-    await client.operateSession(operationId, "Pause");
+    await client.operateSession(operationId, "Pause", started.id);
 
     expect(paths).toEqual(["/api/session/commands"]);
     expect(requests[0]).toMatchObject({
       method: "POST",
-      body: JSON.stringify({ id: operationId, kind: "Pause" }),
+      body: JSON.stringify({ id: operationId, kind: "Pause", session: started.id }),
     });
   });
 
@@ -175,8 +175,16 @@ describe("セッションへの操作", () => {
       during: "Focus",
     });
 
-    expect(await client.operateSession(operationId, "SkipBreak")).toEqual(
+    expect(await client.operateSession(operationId, "SkipBreak", started.id)).toEqual(
       Result.fail({ kind: "Rejected", code: "OPERATION_REJECTED" }),
+    );
+  });
+
+  test("操作したセッションとは別のセッションが開いていれば、ANOTHER_SESSION_IN_PROGRESS の Rejected を返す", async () => {
+    const { client } = respondWith(409, { error: "ANOTHER_SESSION_IN_PROGRESS" });
+
+    expect(await client.operateSession(operationId, "End", started.id)).toEqual(
+      Result.fail({ kind: "Rejected", code: "ANOTHER_SESSION_IN_PROGRESS" }),
     );
   });
 });

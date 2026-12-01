@@ -230,14 +230,20 @@ describe("セッションへの操作", () => {
   test("一時停止するとセッションの変化を知らせる", () => {
     const store = startedStore();
 
-    const result = operateSessionCommand(store)({ id: uuid(2), kind: "Pause" }, later(5));
+    const result = operateSessionCommand(store)(
+      { id: uuid(2), kind: "Pause", session: sessionId },
+      later(5),
+    );
 
     expect(Result.isSuccess(result)).toBe(true);
     expect(kindsOf(Result.unwrap(result).messages)).toEqual(["SessionChanged"]);
   });
 
   test("セッションがなければ操作は失敗し、何も知らせない", () => {
-    const result = operateSessionCommand(newStore())({ id: uuid(2), kind: "Pause" }, NOW);
+    const result = operateSessionCommand(newStore())(
+      { id: uuid(2), kind: "Pause", session: sessionId },
+      NOW,
+    );
 
     expect(Result.isFailure(result) && result.error.kind).toBe("NoSessionInProgress");
   });
@@ -350,7 +356,10 @@ describe("操作イベントの再送", () => {
   test("記録済みの開始と同じ ID で別の操作が届くと、ID の衝突として失敗し、何も知らせない", () => {
     const store = startedStore();
 
-    const result = operateSessionCommand(store)({ id: uuid(1), kind: "Pause" }, later(5));
+    const result = operateSessionCommand(store)(
+      { id: uuid(1), kind: "Pause", session: sessionId },
+      later(5),
+    );
 
     expect(result).toEqual(Result.fail({ kind: "EventIdConflict", eventId: uuid(1) }));
   });
@@ -865,7 +874,7 @@ describe("取り込み", () => {
 
   test("アカウントに自分の記録があれば、セッションの間だけ端末の進め方にし、アカウントのいまの進め方は変えない", () => {
     const store = startedStore();
-    operateSessionCommand(store)({ id: uuid(2), kind: "End" }, later(1));
+    operateSessionCommand(store)({ id: uuid(2), kind: "End", session: sessionId }, later(1));
     const session = deviceSession(100, 0, 30);
 
     const result = importBatch(

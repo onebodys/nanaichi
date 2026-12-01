@@ -25,9 +25,9 @@ public func startSessionCommand(
 }
 
 public func operateSessionCommand(
-    _ store: some SessionStore, id: SessionEventId, kind: SessionOperationKind, now: Instant
+    _ store: some SessionStore, id: SessionEventId, kind: SessionOperationKind, session: SessionId, now: Instant
 ) throws -> Result<Executed<SessionSnapshot>, OperateSessionError> {
-    try operateSession(store, id: id, kind: kind, now: now)
+    try operateSession(store, id: id, kind: kind, session: session, now: now)
         .map { Executed(value: $0, messages: [.sessionChanged($0)]) }
 }
 

@@ -4,7 +4,7 @@ import * as v from "valibot";
 import { ClockOffset } from "../domain/clock-offset.ts";
 import { phaseChangeBetween } from "../domain/phase-change.ts";
 import { SessionEventId, type SessionOperation } from "../domain/session-event.ts";
-import { Session, type SessionSnapshot } from "../domain/session.ts";
+import { Session, type SessionId, type SessionSnapshot } from "../domain/session.ts";
 import type { Ended, TimerState } from "../domain/timer-state.ts";
 import type { BackendError } from "../domain/backend.ts";
 import { storageFailedMessageOf } from "./storage-failed-text.ts";
@@ -131,7 +131,8 @@ export const useSessionTimer = (
   /** 直前の操作の失敗 */
   errorMessage: string | undefined;
   start: () => void;
-  operate: (kind: SessionOperation["kind"]) => void;
+  /** 画面に出しているセッション `session` に操作を加える */
+  operate: (kind: SessionOperation["kind"], session: SessionId) => void;
   reload: () => void;
   /** 画面を「読み込み中」にせず、今の状態を読み込み直す（ジャーナル記入で自動終了の時刻が延びたときなど） */
   refresh: () => void;
@@ -241,10 +242,10 @@ export const useSessionTimer = (
       const id = newEventId();
       void send(() => backend.startSession(id));
     },
-    operate: (kind) => {
+    operate: (kind, session) => {
       phaseAlert.unlockSound();
       const id = newEventId();
-      void send(() => backend.operateSession(id, kind));
+      void send(() => backend.operateSession(id, kind, session));
     },
     reload: () => {
       setLoading(startReload);

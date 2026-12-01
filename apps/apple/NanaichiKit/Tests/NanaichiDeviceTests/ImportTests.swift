@@ -19,7 +19,7 @@ private func recordClosedSession(
         _ = try await backend.writeJournalEntry(id: entryId(), body: body, tags: [tag("読書")]).get()
     }
     clock.advance((minutes - Int64(entries.count)) * minute)
-    _ = try await backend.operateSession(id: eventId(), kind: .end).get()
+    _ = try await backend.operateSession(id: eventId(), kind: .end, session: session.id).get()
     clock.advance(minute)
     return session.id
 }
@@ -51,7 +51,7 @@ struct DeviceImportTests {
         let removed = try await backend.writeJournalEntry(id: entryId(), body: "消す記入", tags: []).get()
         clock.advance(minute)
         let deleted = try await backend.deleteJournalEntry(id: removed.id).get()
-        _ = try await backend.operateSession(id: eventId(), kind: .end).get()
+        _ = try await backend.operateSession(id: eventId(), kind: .end, session: session.id).get()
 
         let records = try await backend.loadImportable().get()
 

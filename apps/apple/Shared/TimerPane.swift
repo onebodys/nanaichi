@@ -149,7 +149,8 @@ private struct InSessionView: View {
         body(of: state)
         RoundBar(progress: roundProgressOf(state))
             .accessibilityIdentifier("timer.round")
-        OperationButtons(model: model, state: state, operations: operations, identifierPrefix: "")
+        OperationButtons(
+            model: model, session: session.id, state: state, operations: operations, identifierPrefix: "")
         Text(
             currentSessionTextOf(
                 startedAt: session.events.start.event.at, completedSets: state.completedSets,
@@ -351,6 +352,8 @@ private struct SegmentBar: View {
 /// メニューバーのパネルにも同じ並びで出す。識別子の頭に `identifierPrefix` を付け、メインのウィンドウのボタンと見分ける
 struct OperationButtons: View {
     let model: TimerModel
+    /// 操作を当てるセッション。ボタンを描いたときに出しているもの
+    let session: SessionId
     let state: UnendedTimerState
     let operations: [SessionOperationKind]
     let identifierPrefix: String
@@ -372,7 +375,8 @@ struct OperationButtons: View {
     private func row(_ buttons: [OperationButton]) -> some View {
         HStack(spacing: 10) {
             ForEach(buttons, id: \.kind) { button in
-                OperationButtonView(model: model, state: state, button: button, identifierPrefix: identifierPrefix)
+                OperationButtonView(
+                    model: model, session: session, state: state, button: button, identifierPrefix: identifierPrefix)
             }
         }
     }
@@ -380,6 +384,7 @@ struct OperationButtons: View {
 
 private struct OperationButtonView: View {
     let model: TimerModel
+    let session: SessionId
     let state: UnendedTimerState
     let button: OperationButton
     let identifierPrefix: String
@@ -387,7 +392,7 @@ private struct OperationButtonView: View {
     var body: some View {
         let title = operationButtonTextOf(button.kind, state)
         let symbol = operationSymbolOf(button.kind)
-        let action = { model.operate(button.kind) }
+        let action = { model.operate(button.kind, session: session) }
         Group {
             switch button.emphasis {
             case .primary:

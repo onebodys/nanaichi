@@ -253,7 +253,8 @@ public enum PhoneSnapshotLoading: Hashable, Sendable {
 }
 
 /// iPhone が Watch の頼み `message` を、いまの記録先 `backend`（その印が `recordStore`）に通して答える。
-/// 開始と操作は、Watch が見ていた記録先とセッションが、いまのものと同じときだけ通す。
+/// 開始と操作は、Watch が見ていた記録先が、いまのものと同じときだけ通す。操作は Watch が見ていたセッションに当て、
+/// いま開いているのが別のセッションなら、記録先が断る。
 /// 振動で知らせる範囲（`vibration`）は記録先に通さず、受け取ったとだけ答える。範囲を覚えて通知を予約し直すのは呼ぶ側
 public func replyTo(_ message: WatchMessage, using backend: any Backend, recordStore: RecordStoreTag) async
     -> PhoneMessage
@@ -266,22 +267,16 @@ public func replyTo(_ message: WatchMessage, using backend: any Backend, recordS
         result = await backend.startSession(id: id)
     case .operate(let id, let kind, let shownSession, let shownStore):
         guard shownStore == recordStore.store else { return .refused(message: watchOutdatedMessage) }
-        // 記録先はセッションを指定して操作できないので、いまのセッションを読んで確かめてから通す。
-        // いまのセッションがない（終わった）ときは通す。同じ ID の頼み直しなら記録先が前の答えを返し、そうでなければ断る
-        switch await backend.getCurrentSession() {
-        case .success(.session(_, _, let current, _)) where current.id != shownSession:
-            return .refused(message: watchOutdatedMessage)
-        case .success(.session), .success(.noSession):
-            result = await backend.operateSession(id: id, kind: kind)
-        case .failure(let error):
-            result = .failure(error)
-        }
+        // Watch が出しているセッションと違うセッションが開いていれば、記録先がこの呼び出しの中で断る
+        result = await backend.operateSession(id: id, kind: kind, session: shownSession)
     case .vibration: return .accepted
     }
     switch result {
     case .success(let snapshot):
         let received = Received(snapshot: snapshot, offset: await backend.clockOffset())
         return .snapshot(PhoneSnapshot(received: received, recordStore: recordStore))
+    case .failure(.rejected(.anotherSessionInProgress)):
+        return .refused(message: watchOutdatedMessage)
     case .failure(let error):
         return .refused(message: operationErrorMessageOf(error))
     }

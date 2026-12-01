@@ -2,6 +2,7 @@
 // 偽物はページの中で動くので、ブラウザの型（DOM）を使う
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type App } from "e2e";
+import { endLeftoverSession } from "./current-session.ts";
 import { advanceClock, installPageClock } from "./page-clock.ts";
 
 /** 開始のボタン。終了したあとは「次のセッションを開始」になる */
@@ -93,21 +94,7 @@ const openWithoutSession = async (app: App, browser: Browser) => {
     headers: { cookie, "content-type": "application/json" },
     body: JSON.stringify(ALL_AUTO),
   });
-  const current: unknown = await (
-    await fetch(new URL("/api/session/current", baseUrl), { headers: { cookie } })
-  ).json();
-  if (
-    typeof current === "object" &&
-    current !== null &&
-    "kind" in current &&
-    current.kind === "Session"
-  ) {
-    await fetch(new URL("/api/session/commands", baseUrl), {
-      method: "POST",
-      headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ id: crypto.randomUUID(), kind: "End" }),
-    });
-  }
+  await endLeftoverSession(baseUrl, cookie);
   await browser.addInitScript(installPageClock);
   await browser.addInitScript(installFakes);
   await app.open("/");

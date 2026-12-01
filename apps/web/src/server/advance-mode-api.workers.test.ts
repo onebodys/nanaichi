@@ -9,6 +9,7 @@ import {
   prepareDatabase,
   request,
   resetStorage,
+  shownSessionId,
   signInAs,
 } from "./workers-test-harness.ts";
 
@@ -57,8 +58,11 @@ const putMode = (mode: unknown, h: Headers = headers) =>
   request("/api/settings/advance-mode", withBody("PUT", mode, h));
 const getCurrent = () => request("/api/session/current", { headers });
 const start = () => request("/api/session", withBody("POST", { id: crypto.randomUUID() }));
-const operate = (kind: string) =>
-  request("/api/session/commands", withBody("POST", { id: crypto.randomUUID(), kind }));
+const operate = async (kind: string) =>
+  request(
+    "/api/session/commands",
+    withBody("POST", { id: crypto.randomUUID(), kind, session: await shownSessionId(headers) }),
+  );
 
 /** 応答が画面と同じスキーマに合うことを確かめてから返す（ADR 0009） */
 const snapshotOf = async (res: Response) => {

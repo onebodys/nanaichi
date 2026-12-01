@@ -95,11 +95,12 @@ private func statesAfter(_ kinds: [SessionOperationKind]) async throws -> (throu
     let phoneClock = TestClock()
     let onPhone = phoneBackend(phoneClock)
     var phoneSnapshot = try await onPhone.startSession(id: eventId()).get()
+    guard case .session(_, _, let phoneSession, _) = phoneSnapshot else { return (stateOf(reply), nil) }
     for kind in kinds {
         watchClock.advance(minutes: 1)
         phoneClock.advance(minutes: 1)
         reply = await replyTo(operate(kind, session), using: throughWatch, recordStore: store)
-        phoneSnapshot = try await onPhone.operateSession(id: eventId(), kind: kind).get()
+        phoneSnapshot = try await onPhone.operateSession(id: eventId(), kind: kind, session: phoneSession.id).get()
     }
     guard case .session(_, _, _, let phoneState) = phoneSnapshot else { return (stateOf(reply), nil) }
     return (stateOf(reply), phoneState)
@@ -231,7 +232,7 @@ func operationOnPreviousSessionIsRefused() async throws {
     let backend = phoneBackend(clock)
     let previous = sessionOf(await replyTo(.start(id: eventId(), recordStore: store.store), using: backend, recordStore: store))
     clock.advance(minutes: 1)
-    _ = try await backend.operateSession(id: eventId(), kind: .end).get()
+    _ = try await backend.operateSession(id: eventId(), kind: .end, session: previous!).get()
     // Watch に届かないあいだに、iPhone で次のセッションを始めた
     _ = try await backend.startSession(id: eventId()).get()
     let before = try await backend.getCurrentSession().get()
@@ -241,6 +242,107 @@ func operationOnPreviousSessionIsRefused() async throws {
             == .refused(message: watchOutdatedMessage))
     }
     #expect(try await backend.getCurrentSession().get().revision == before.revision)
+}
+
+/// Watch の操作の頼みが記録先に届く直前に、ほかの端末がいまのセッションを終えて次のセッションを始める記録先。
+/// iPhone が Watch の出しているセッションを確かめてから記録先に通すまでのあいだに、次のセッションが始まった場面（Issue #124）
+private actor NextSessionStartsBeforeOperating: Backend {
+    let base: DeviceBackend
+
+    init(base: DeviceBackend) { self.base = base }
+
+    func operateSession(id: SessionEventId, kind: SessionOperationKind, session: SessionId) async
+        -> Result<SessionSnapshot, BackendError>
+    {
+        if case .success(.session(_, _, let current, _)) = await base.getCurrentSession() {
+            _ = await base.operateSession(id: eventId(), kind: .end, session: current.id)
+            _ = await base.startSession(id: eventId())
+        }
+        return await base.operateSession(id: id, kind: kind, session: session)
+    }
+
+    func getCurrentSession() async -> Result<SessionSnapshot, BackendError> { await base.getCurrentSession() }
+    func startSession(id: SessionEventId) async -> Result<SessionSnapshot, BackendError> {
+        await base.startSession(id: id)
+    }
+    func writeJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
+        -> Result<JournalEntry, BackendError>
+    { await base.writeJournalEntry(id: id, body: body, tags: tags) }
+    func editJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
+        -> Result<JournalEntry, BackendError>
+    { await base.editJournalEntry(id: id, body: body, tags: tags) }
+    func deleteJournalEntry(id: JournalEntryId) async -> Result<DeletedJournalEntry, BackendError> {
+        await base.deleteJournalEntry(id: id)
+    }
+    func getTimeline(before: Instant?) async -> Result<TimelinePage, BackendError> {
+        await base.getTimeline(before: before)
+    }
+    func getTags() async -> Result<TagList, BackendError> { await base.getTags() }
+    func getTagUsage() async -> Result<TagUsageList, BackendError> { await base.getTagUsage() }
+    func deleteTag(name: TagName, deletion: TagDeletion) async -> Result<DeletedTag, BackendError> {
+        await base.deleteTag(name: name, deletion: deletion)
+    }
+    func getStats(period: StatsPeriod, timeZone: TimeZoneName) async -> Result<StatsReport, BackendError> {
+        await base.getStats(period: period, timeZone: timeZone)
+    }
+    func getJournalCalendar(month: JournalMonth, timeZone: TimeZoneName) async
+        -> Result<JournalCalendar, BackendError>
+    { await base.getJournalCalendar(month: month, timeZone: timeZone) }
+    func getEntriesOnDate(date: LocalDate, timeZone: TimeZoneName) async -> Result<EntriesOnDate, BackendError> {
+        await base.getEntriesOnDate(date: date, timeZone: timeZone)
+    }
+    func getEntriesWithTag(tag: TagName, before: Instant?) async -> Result<TaggedEntriesPage, BackendError> {
+        await base.getEntriesWithTag(tag: tag, before: before)
+    }
+    func getAdvanceMode() async -> Result<AdvanceMode, BackendError> { await base.getAdvanceMode() }
+    func changeAdvanceMode(_ mode: AdvanceMode) async -> Result<AdvanceMode, BackendError> {
+        await base.changeAdvanceMode(mode)
+    }
+    func subscribe() async -> AsyncStream<SyncEvent> { await base.subscribe() }
+    func checkSyncConnection() async { await base.checkSyncConnection() }
+    func clockOffset() async -> ClockOffset { await base.clockOffset() }
+}
+
+@Test("iPhone が Watch の出しているセッションを記録先に通すまでのあいだに、ほかの端末で次のセッションが始まっても、操作は次のセッションに当たらず、表示が古いと断る")
+func operationMissesSessionStartedWhileForwarding() async throws {
+    let clock = TestClock()
+    let base = phoneBackend(clock)
+    let backend = NextSessionStartsBeforeOperating(base: base)
+    let shown = sessionOf(await replyTo(.start(id: eventId(), recordStore: store.store), using: backend, recordStore: store))
+    clock.advance(minutes: 1)
+
+    let reply = await replyTo(operate(.end, shown), using: backend, recordStore: store)
+
+    #expect(reply == .refused(message: watchOutdatedMessage))
+    guard case .session(_, _, let next, let state) = try await base.getCurrentSession().get() else {
+        Issue.record("ほかの端末で始めた次のセッションが閉じた")
+        return
+    }
+    #expect(next.id != shown)
+    #expect(next.events.operations.isEmpty)
+    #expect(state.kind == .focus)
+}
+
+@Test("終了の答えが Watch に返らないうちにほかの端末で次のセッションが始まり、Watch が同じ ID で頼み直すと、終えたセッションの様子は返さずに表示が古いと断る")
+func resentEndAfterNextSessionStartedIsRefused() async throws {
+    let clock = TestClock()
+    let backend = phoneBackend(clock)
+    let shown = sessionOf(await replyTo(.start(id: eventId(), recordStore: store.store), using: backend, recordStore: store))
+    let end = operate(.end, shown)
+    clock.advance(minutes: 1)
+    _ = await replyTo(end, using: backend, recordStore: store)
+    clock.advance(minutes: 1)
+    let next = try await backend.startSession(id: eventId()).get()
+    clock.advance(minutes: 1)
+
+    #expect(await replyTo(end, using: backend, recordStore: store) == .refused(message: watchOutdatedMessage))
+    let current = try await backend.getCurrentSession().get()
+    #expect(current.revision == next.revision)
+    guard case .session(_, _, let nextSession, _) = next, case .session(_, _, let currentSession, _) = current else {
+        Issue.record("次のセッションが開いていない")
+        return
+    }
+    #expect(currentSession == nextSession)
 }
 
 @Test("Watch が前の記録先を出したまま開始・操作すると、iPhone のいまの記録先は変えず、表示が古いと断る")

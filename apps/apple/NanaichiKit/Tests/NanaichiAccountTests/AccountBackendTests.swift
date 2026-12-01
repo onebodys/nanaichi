@@ -10,6 +10,7 @@ import Testing
 
 private let entryId = JournalEntryId("00000000-0000-4000-8000-000000000901")!
 private let eventId = SessionEventId("d3c06e6e-1dc4-4fd8-81fd-000000000001")!
+private let sessionId = SessionId("00000000-0000-4000-8000-000000000101")!
 private let taskId = TaskId("00000000-0000-4000-8000-000000000001")!
 private let reading = TagName("reading")!
 private let design = TagName("設計")!
@@ -49,8 +50,8 @@ private let calls: [ApiCall] = [
         fixture: "startSession", run: { returns(await $0.startSession(id: eventId), $1) }),
     ApiCall(
         name: "一時停止", method: "POST", path: "/api/session/commands",
-        body: #"{"id":"\#(eventId.rawValue)","kind":"Pause"}"#, fixture: "pause",
-        run: { returns(await $0.operateSession(id: eventId, kind: .pause), $1) }),
+        body: #"{"id":"\#(eventId.rawValue)","kind":"Pause","session":"\#(sessionId.rawValue)"}"#, fixture: "pause",
+        run: { returns(await $0.operateSession(id: eventId, kind: .pause, session: sessionId), $1) }),
     ApiCall(
         name: "ジャーナル記入を書く", method: "POST", path: "/api/journal-entries",
         body: #"{"id":"\#(entryId.rawValue)","body":"設計を読んだ","tags":["reading","設計"]}"#, fixture: "writeEntry",
@@ -160,13 +161,14 @@ struct AccountBackendTests {
     @Test(
         "想定内の失敗はエラーの本文の種類で断られ、ログアウトは知らせない",
         arguments: [
-            ("rejected", ApiErrorCode.operationRejected), ("taskNotFound", .taskNotFound), ("invalid", .invalidRequest),
+            ("rejected", ApiErrorCode.operationRejected), ("anotherSession", .anotherSessionInProgress),
+            ("taskNotFound", .taskNotFound), ("invalid", .invalidRequest),
         ])
     func rejected(_ name: String, _ code: ApiErrorCode) async {
         let signedOut = Counter()
         let backend = backend(StubServer(fixture(name)), onSignedOut: signedOut.increment)
 
-        #expect(await backend.operateSession(id: eventId, kind: .pause) == .failure(.rejected(code)))
+        #expect(await backend.operateSession(id: eventId, kind: .pause, session: sessionId) == .failure(.rejected(code)))
         #expect(signedOut.value == 0)
     }
 

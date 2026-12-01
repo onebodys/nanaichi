@@ -9,7 +9,7 @@ import {
 } from "../domain/round-progress.ts";
 import type { SessionOperation } from "../domain/session-event.ts";
 import { SessionSummary, type EntryCount } from "../domain/session-summary.ts";
-import type { Session } from "../domain/session.ts";
+import type { Session, SessionId } from "../domain/session.ts";
 import {
   nextPhase,
   type Ended,
@@ -494,7 +494,7 @@ const Body = ({
   entries: EntryCount;
   pending: boolean;
   start: () => void;
-  operate: (kind: SessionOperation["kind"]) => void;
+  operate: (kind: SessionOperation["kind"], session: SessionId) => void;
   reload: () => void;
 }>) => {
   switch (view.kind) {
@@ -529,7 +529,7 @@ const Body = ({
           now={now}
           operations={view.operations}
           pending={pending}
-          operate={operate}
+          operate={(kind) => operate(kind, view.session.id)}
         />
       );
   }

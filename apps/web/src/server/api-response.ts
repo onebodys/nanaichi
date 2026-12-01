@@ -29,6 +29,7 @@ const statusOf = (code: ApiErrorCode): ContentfulStatusCode => {
       return 404;
     case "SESSION_ALREADY_IN_PROGRESS":
     case "NO_SESSION_IN_PROGRESS":
+    case "ANOTHER_SESSION_IN_PROGRESS":
     case "OPERATION_REJECTED":
     case "EVENT_ID_CONFLICT":
     case "TAG_LIMIT_EXCEEDED":
@@ -53,6 +54,7 @@ const extrasOf = (error: WorkflowError): Omit<ApiErrorBody, "error"> => {
       return { limit: error.limit };
     case "SessionAlreadyInProgress":
     case "NoSessionInProgress":
+    case "AnotherSessionInProgress":
     case "EventIdConflict":
     case "JournalEntryNotFound":
     case "TagNotFound":

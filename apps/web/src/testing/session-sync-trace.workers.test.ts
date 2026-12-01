@@ -10,6 +10,7 @@ import { schemaResult } from "../domain/schema-result.ts";
 import { type SessionSnapshot, SessionSnapshotJsonSchema } from "../domain/session.ts";
 import { SyncMessage } from "../domain/sync-message.ts";
 import {
+  openSessionId,
   prepareDatabase,
   request,
   resetStorage,
@@ -34,13 +35,15 @@ const at = (ms: number) => vi.setSystemTime(STARTED_AT + ms);
 
 const ORIGIN = "http://localhost:5173";
 let cookie: string;
+let userId: string;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   at(0);
   await prepareDatabase();
-  const { headers } = await signInAs("me@example.com");
-  cookie = headers.get("cookie") ?? "";
+  const signedIn = await signInAs("me@example.com");
+  cookie = signedIn.headers.get("cookie") ?? "";
+  userId = signedIn.userId;
 });
 
 afterEach(async () => {
@@ -187,11 +190,15 @@ const recorder = () => {
   };
 
   const serveOp = async (screen: Screen, body: object): Promise<OpResponse> => {
-    const path = "kind" in body ? "/api/session/commands" : "/api/session";
-    const res = await request(path, {
+    const operation = "kind" in body;
+    const res = await request(operation ? "/api/session/commands" : "/api/session", {
       method: "POST",
       headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ id: crypto.randomUUID(), ...body }),
+      body: JSON.stringify({
+        id: crypto.randomUUID(),
+        ...body,
+        ...(operation ? { session: await openSessionId(userId) } : {}),
+      }),
     });
     if (!res.ok) {
       record({ action: "ServeOp", screen: screen.name, result: "Rejected" });

@@ -71,6 +71,7 @@ func decodesApiResponse(_ name: String) throws {
     arguments: [
         ("unauthenticated", ApiErrorCode.unauthenticated),
         ("rejected", .operationRejected),
+        ("anotherSession", .anotherSessionInProgress),
         ("taskNotFound", .taskNotFound),
         ("invalid", .invalidRequest),
     ])

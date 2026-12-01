@@ -126,8 +126,8 @@ export const createRemoteBackend = ({
   return {
     getCurrentSession: () => request("/api/session/current", SessionSnapshotJsonSchema),
     startSession: (id) => request("/api/session", SessionSnapshotJsonSchema, postJson({ id })),
-    operateSession: (id, kind) =>
-      request("/api/session/commands", SessionSnapshotJsonSchema, postJson({ id, kind })),
+    operateSession: (id, kind, session) =>
+      request("/api/session/commands", SessionSnapshotJsonSchema, postJson({ id, kind, session })),
     writeJournalEntry: (id, body, tags) =>
       request("/api/journal-entries", JournalEntryJsonSchema, postJson({ id, body, tags })),
     editJournalEntry: (id, body, tags) =>

@@ -120,6 +120,12 @@
       "during": "Focus"
     }
   },
+  "anotherSession": {
+    "status": 409,
+    "body": {
+      "error": "ANOTHER_SESSION_IN_PROGRESS"
+    }
+  },
   "current": {
     "status": 200,
     "body": {

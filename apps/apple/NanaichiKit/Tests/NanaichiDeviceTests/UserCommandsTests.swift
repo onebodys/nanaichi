@@ -25,8 +25,12 @@ private func kinds(_ messages: [SyncMessage]) -> [String] {
     }
 }
 
-private func started(_ records: SQLiteRecords) throws {
-    _ = try startSessionCommand(records, id: eventId(), now: at(0), newSessionId: sessionId()).get()
+/// セッションを開始し、開始したセッションを返す
+@discardableResult
+private func started(_ records: SQLiteRecords) throws -> SessionId {
+    let session = sessionId()
+    _ = try startSessionCommand(records, id: eventId(), now: at(0), newSessionId: session).get()
+    return session
 }
 
 @Suite("セッションの開始の知らせ")
@@ -57,8 +61,9 @@ struct OperateSessionCommandTests {
     @Test("一時停止するとセッションの変化を知らせる")
     func pause() throws {
         try freshStore { records in
-            try started(records)
-            let executed = try operateSessionCommand(records, id: eventId(), kind: .pause, now: at(5)).get()
+            let session = try started(records)
+            let executed = try operateSessionCommand(records, id: eventId(), kind: .pause, session: session, now: at(5))
+                .get()
             #expect(kinds(executed.messages) == ["SessionChanged"])
         }
     }
@@ -66,7 +71,7 @@ struct OperateSessionCommandTests {
     @Test("セッションがなければ操作は失敗し、何も知らせない")
     func noSession() throws {
         try freshStore { records in
-            let result = try operateSessionCommand(records, id: eventId(), kind: .pause, now: at(0))
+            let result = try operateSessionCommand(records, id: eventId(), kind: .pause, session: sessionId(), now: at(0))
             #expect(try failed(result) == .noSessionInProgress)
         }
     }

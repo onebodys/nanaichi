@@ -15,6 +15,8 @@ const API_ERROR_CODES = [
   "SESSION_ALREADY_IN_PROGRESS",
   /** セッションの外での操作やジャーナル記入（409） */
   "NO_SESSION_IN_PROGRESS",
+  /** 操作したセッションとは別のセッションが開いている（409） */
+  "ANOTHER_SESSION_IN_PROGRESS",
   /** その状態ではできない操作（409） */
   "OPERATION_REJECTED",
   /** 記録済みの操作イベントと同じ ID で別の操作（409、ADR 0007） */
