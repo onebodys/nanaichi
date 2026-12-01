@@ -1,0 +1,59 @@
+{
+  "endpoint": "POST /api/imports",
+  "requests": [
+    {
+      "name": "この端末の閉じたセッションの束を取り込む（Web・Mac）",
+      "path": "/api/imports",
+      "body": {
+        "sessions": [
+          {
+            "version": 1,
+            "id": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
+            "events": [
+              {
+                "kind": "Start",
+                "id": "2f6ce4e4-27e4-4565-b1af-83db27f3e859",
+                "at": "2026-11-30T00:00:00.000Z"
+              },
+              {
+                "kind": "End",
+                "id": "07311b1e-b685-4804-824b-76a763a924e5",
+                "at": "2026-11-30T00:30:00.000Z"
+              }
+            ],
+            "closing": {
+              "kind": "Closed",
+              "endedAt": "2026-11-30T00:30:00.000Z",
+              "endedBy": "End"
+            },
+            "entries": [
+              {
+                "kind": "Written",
+                "entry": {
+                  "id": "db827578-a35a-4f02-829b-102e65937889",
+                  "sessionId": "33b5688e-1334-44b0-aafb-2f0c7b9acf3b",
+                  "body": "端末で書いた",
+                  "tags": ["読書"],
+                  "writtenAt": "2026-11-30T00:26:00.000Z",
+                  "updatedAt": "2026-11-30T00:26:00.000Z",
+                  "writtenDuring": { "kind": "Journal", "round": 1, "setNumber": 1 }
+                }
+              }
+            ]
+          }
+        ],
+        "advanceModeChanges": [
+          {
+            "at": "2026-11-29T00:00:00.000Z",
+            "mode": {
+              "FocusToJournal": "Auto",
+              "JournalToFocus": "Auto",
+              "JournalToBreak": "Auto",
+              "BreakToFocus": "Auto"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

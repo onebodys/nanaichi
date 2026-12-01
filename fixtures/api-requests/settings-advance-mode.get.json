@@ -1,0 +1,6 @@
+{
+  "endpoint": "GET /api/settings/advance-mode",
+  "requests": [
+    { "name": "フェーズの進め方を読む（Web・iPhone・Mac）", "path": "/api/settings/advance-mode" }
+  ]
+}

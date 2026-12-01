@@ -1,0 +1,9 @@
+{
+  "endpoint": "DELETE /api/tasks/:id",
+  "requests": [
+    {
+      "name": "タスクを削除する（Web・iPhone・Mac）",
+      "path": "/api/tasks/90efdb02-19aa-4397-93a1-8fa620bc1628"
+    }
+  ]
+}

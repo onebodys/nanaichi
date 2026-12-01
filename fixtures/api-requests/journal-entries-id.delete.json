@@ -1,0 +1,9 @@
+{
+  "endpoint": "DELETE /api/journal-entries/:id",
+  "requests": [
+    {
+      "name": "記入を削除する（Web・iPhone・Mac）",
+      "path": "/api/journal-entries/90c4ae31-43d5-401f-a4fd-e034f992ab90"
+    }
+  ]
+}

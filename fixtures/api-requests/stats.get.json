@@ -1,0 +1,9 @@
+{
+  "endpoint": "GET /api/stats",
+  "requests": [
+    {
+      "name": "期間とタイムゾーンを指定する（Web・iPhone・Mac）",
+      "path": "/api/stats?period=Week&timeZone=Asia%2FTokyo"
+    }
+  ]
+}

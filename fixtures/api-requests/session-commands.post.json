@@ -1,0 +1,19 @@
+{
+  "endpoint": "POST /api/session/commands",
+  "requests": [
+    {
+      "name": "操作するセッションを添えない操作（#138 より前の Web・iPhone・Watch 経由・Mac）",
+      "path": "/api/session/commands",
+      "body": { "id": "756f27be-7cb0-431a-adbb-c988678a527c", "kind": "Pause" }
+    },
+    {
+      "name": "画面が出しているセッションを添えた操作（#138 以降の Web・iPhone・Watch 経由・Mac）",
+      "path": "/api/session/commands",
+      "body": {
+        "id": "756f27be-7cb0-431a-adbb-c988678a527c",
+        "kind": "Pause",
+        "session": "39e1c425-976e-42d5-bb4b-e19584a0b367"
+      }
+    }
+  ]
+}

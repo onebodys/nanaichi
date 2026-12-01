@@ -1,0 +1,13 @@
+{
+  "endpoint": "GET /api/journal-entries/by-tag",
+  "requests": [
+    {
+      "name": "最新のページ（Web・iPhone・Mac）",
+      "path": "/api/journal-entries/by-tag?tag=%E8%AA%AD%E6%9B%B8"
+    },
+    {
+      "name": "前のページ（Web・iPhone・Mac）",
+      "path": "/api/journal-entries/by-tag?tag=%E8%AA%AD%E6%9B%B8&before=2026-11-30T00%3A26%3A00.000Z"
+    }
+  ]
+}
