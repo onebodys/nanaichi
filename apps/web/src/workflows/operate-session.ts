@@ -103,16 +103,6 @@ const ensureNoOtherSession =
     }
   };
 
-/** 記録済みの操作が、操作を当てるセッション `target` のものか。添えていなければ確かめようがないので当てる */
-const isRecordedIn = (target: OperationTarget, recorded: Session): boolean => {
-  switch (target.kind) {
-    case "OpenSession":
-      return true;
-    case "Named":
-      return recorded.id === target.session;
-  }
-};
-
 /** 受け付けた操作を記録する。終了したなら、セッションを閉じて現在のセッションでなくする */
 const record =
   (deps: OperateSessionDeps, operation: RecordedSessionEvent<SessionOperation>) =>
@@ -154,10 +144,24 @@ export const operateSession =
     const replay = (
       input: OperateSessionInput,
       recorded: Session,
-    ): Result.Result<SessionSnapshot, EventIdConflict> =>
-      isRecordedIn(input.target, recorded)
-        ? replayRecordedEvent(recorded, input.id, input.kind, now, deps.currentRevision())
-        : Result.fail({ kind: "EventIdConflict", eventId: input.id });
+      open: Session | undefined,
+    ): Result.Result<SessionSnapshot, EventIdConflict | AnotherSessionInProgress> => {
+      const replayed = () =>
+        replayRecordedEvent(recorded, input.id, input.kind, now, deps.currentRevision());
+      switch (input.target.kind) {
+        // 添えていなければ、開いているセッションを添えたものとみなす。次のセッションが開いたあとに前のセッションの
+        // 操作を送り直されても、前のセッションの様子を次のセッションの変更の番号で配らない。
+        // 開いているセッションがなければ、終了の再送として前の答えを返す
+        case "OpenSession":
+          return open === undefined || open.id === recorded.id
+            ? replayed()
+            : Result.fail({ kind: "AnotherSessionInProgress" });
+        case "Named":
+          return recorded.id === input.target.session
+            ? replayed()
+            : Result.fail({ kind: "EventIdConflict", eventId: input.id });
+      }
+    };
 
     return Result.pipe(
       parseInput(raw),
@@ -166,7 +170,7 @@ export const operateSession =
           ensureNoOtherSession(input.target)(loadOpenSession(deps)(now)),
           Result.andThen((open) => {
             const recorded = deps.findSessionByEventId(input.id);
-            return recorded === undefined ? operate(input, open) : replay(input, recorded);
+            return recorded === undefined ? operate(input, open) : replay(input, recorded, open);
           }),
         ),
       ),

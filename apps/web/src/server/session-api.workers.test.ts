@@ -347,6 +347,22 @@ describe("操作", () => {
     });
   });
 
+  test("次のセッションが開いたあとに、前のセッションの操作を添えずに送り直すと 409 を返し、前のセッションの様子を返さない", async () => {
+    await start();
+    passTo(minutes(1));
+    const id = crypto.randomUUID();
+    await request("/api/session/commands", json({ id, kind: "End" }));
+    passTo(minutes(2));
+    await start();
+    const next = await (await getCurrent()).json();
+
+    const res = await request("/api/session/commands", json({ id, kind: "End" }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "ANOTHER_SESSION_IN_PROGRESS" });
+    expect(await (await getCurrent()).json()).toEqual(next);
+  });
+
   test("セッションの外で操作すると 409 を返す", async () => {
     const res = await operate("Pause");
 

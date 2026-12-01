@@ -372,6 +372,33 @@ describe("フェーズの進め方", () => {
 });
 
 describe("操作イベントの再送", () => {
+  test("セッションが開いたまま、操作を添えずに送り直すと、二重に記録せずに前の答えを返す", () => {
+    const store = startedStore();
+    const paused = operateSessionCommand(store)({ id: uuid(2), kind: "Pause" }, later(5));
+    expect(Result.isSuccess(paused)).toBe(true);
+
+    const result = operateSessionCommand(store)({ id: uuid(2), kind: "Pause" }, later(6));
+
+    expect(Result.unwrap(result).value).toMatchObject({
+      kind: "Session",
+      session: { id: sessionId, events: [{ kind: "Start" }, { kind: "Pause", id: uuid(2) }] },
+    });
+  });
+
+  test("次のセッションが開いたあとに、前のセッションの操作を添えずに送り直すと、別のセッションが開いているとして失敗する", () => {
+    const store = startedStore();
+    const ended = operateSessionCommand(store)({ id: uuid(2), kind: "End" }, later(5));
+    expect(Result.isSuccess(ended)).toBe(true);
+    const next = v.parse(SessionId.schema, uuid(901));
+    expect(Result.isSuccess(startSessionCommand(store)({ id: uuid(3) }, later(6), next))).toBe(
+      true,
+    );
+
+    const result = operateSessionCommand(store)({ id: uuid(2), kind: "End" }, later(7));
+
+    expect(result).toEqual(Result.fail({ kind: "AnotherSessionInProgress" }));
+  });
+
   test("操作するセッションを添えない終了の再送には、閉じたセッションの終了の状態を返す", () => {
     const store = startedStore();
     const ended = operateSessionCommand(store)({ id: uuid(2), kind: "End" }, later(5));
