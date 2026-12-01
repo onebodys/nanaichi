@@ -50,7 +50,8 @@ jobs:
                 code=false
                 echo "::notice title=ドキュメントだけの変更::テスト・ビルド・E2E を飛ばし、ADR の番号の検査と言い換えの検査と vp check（書式・lint・型）だけを走らせます。"
               fi
-              # Swift のテストは、Swift のコードかゴールデンケース（TS のテストが書き出す）が変わったときだけ走らせる
+              # apple ジョブ（Swift のテストと Mac のアプリのビルド）は、Swift のコードかゴールデンケース（TS のテストが書き出す）か
+              # ワークフローが変わったときだけ走らせる
               if ! echo "$files" | grep -qE '(^apps/apple/|^fixtures/golden/|^\.github/workflows/)'; then
                 apple=false
               fi
