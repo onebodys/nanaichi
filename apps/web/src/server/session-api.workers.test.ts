@@ -317,16 +317,50 @@ describe("操作", () => {
     expect(await (await getCurrent()).json()).toEqual(next);
   });
 
-  test("操作するセッションを添えなければ 400 を返す", async () => {
+  test("操作するセッションを添えない前の版のアプリの操作は、いま開いているセッションに当てる", async () => {
     await start();
+    const shown = await shownSessionId(headers);
+    passTo(minutes(1));
+    const id = crypto.randomUUID();
 
-    const res = await request(
-      "/api/session/commands",
-      json({ id: crypto.randomUUID(), kind: "Pause" }),
-    );
+    const res = await request("/api/session/commands", json({ id, kind: "Pause" }));
 
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "INVALID_REQUEST", paths: ["session"] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      session: { id: shown, events: [{ kind: "Start" }, { kind: "Pause", id }] },
+    });
+  });
+
+  test("操作するセッションを添えない操作の再送は、セッションを比べずに前の答えを返す", async () => {
+    await start();
+    passTo(minutes(1));
+    const id = crypto.randomUUID();
+    await request("/api/session/commands", json({ id, kind: "End" }));
+    passTo(minutes(2));
+
+    const res = await request("/api/session/commands", json({ id, kind: "End" }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      session: { events: [{ kind: "Start" }, { kind: "End", id }] },
+      state: { kind: "Ended" },
+    });
+  });
+
+  test("次のセッションが開いたあとに、前のセッションの操作を添えずに送り直すと 409 を返し、前のセッションの様子を返さない", async () => {
+    await start();
+    passTo(minutes(1));
+    const id = crypto.randomUUID();
+    await request("/api/session/commands", json({ id, kind: "End" }));
+    passTo(minutes(2));
+    await start();
+    const next = await (await getCurrent()).json();
+
+    const res = await request("/api/session/commands", json({ id, kind: "End" }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "ANOTHER_SESSION_IN_PROGRESS" });
+    expect(await (await getCurrent()).json()).toEqual(next);
   });
 
   test("セッションの外で操作すると 409 を返す", async () => {
