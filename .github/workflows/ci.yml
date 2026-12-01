@@ -169,7 +169,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ui == 'true'
     runs-on: macos-26
-    timeout-minutes: 30
+    # iPhone は全部で20分あまりかかる
+    timeout-minutes: 40
     permissions:
       contents: read
       # アプリのスクリーンショットへのリンクを PR にコメントする
@@ -182,9 +183,16 @@ jobs:
           - platform: mac
             out: .uitest
             title: Mac
+          # iPhone のタイマーの画面は、iPhone 17 といちばん小さい iPhone SE でスクロールせずに収まるかを確かめる（Issue #121）。
+          # SE では収まるかのテスト（PhoneLayoutTests）だけを流す
           - platform: iphone
             out: .uitest-iphone
             title: iPhone
+            simulator: iPhone 17
+          - platform: iphone-se
+            out: .uitest-iphone-se
+            title: iPhone SE
+            only: PhoneLayoutTests
           - platform: watch
             out: .uitest-watch
             title: Watch
@@ -195,7 +203,9 @@ jobs:
           echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
           echo "::notice title=Xcode::$xcode"
       - run: brew install xcodegen
-      - run: sh apps/apple/scripts/ui-test.sh ${{ matrix.platform }}
+      - env:
+          IPHONE_SIMULATOR: ${{ matrix.simulator }}
+        run: sh apps/apple/scripts/ui-test.sh ${{ matrix.platform }} ${{ matrix.only }}
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.2
         with:
