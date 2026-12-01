@@ -3,6 +3,7 @@
 #
 #   sh scripts/ui-test.sh          Mac のアプリ。.uitest/screenshots/<名前>.png に書き出す
 #   sh scripts/ui-test.sh iphone   iPhone のアプリを iOS のシミュレーターで。.uitest-iphone/screenshots/<名前>.png に書き出す
+#   sh scripts/ui-test.sh iphone-se  iPhone のアプリを、いちばん小さい画面の iPhone SE (3rd generation) で。.uitest-iphone-se/screenshots/ に書き出す
 #   sh scripts/ui-test.sh watch    Watch のアプリを watchOS のシミュレーターで。.uitest-watch/screenshots/<名前>.png に書き出す
 #
 # 2つ目の引数で流すテストを絞れる。3つ目の引数で、そのテストを続けて流す回数を選べる（1回でも落ちればそこで止めて失敗にする）
@@ -10,19 +11,22 @@
 #   sh scripts/ui-test.sh iphone PhoneTimerTests/testOneRoundOnTheDeviceRecordStore   その1つのテストだけ
 #   sh scripts/ui-test.sh mac TimerTests                                              そのクラスのテストだけ
 #   sh scripts/ui-test.sh watch WatchTimerTests/testPhoneUnreachable 5                続けて5回
+#   sh scripts/ui-test.sh iphone-se PhoneLayoutTests                                  SE で、画面に収まるかだけ
 #
 # 手元では関係するテストだけを流し、全部は CI（PR の ui-test のラベル）で確かめる（docs/E2E.md）。
 # シミュレーターは、このスクリプトが起動したものだけを、通っても落ちても終わったあとに止める。前から起動していたものは止めない
 #
 # Xcode のプロジェクトは project.yml から作り直す。Xcode は DEVELOPER_DIR か xcode-select のものを使う。
 # iPhone のシミュレーターは IPHONE_SIMULATOR（名前）で選べる。なければ入っている iPhone のうち、いちばん新しい OS のもの。
+# iphone-se は、IPHONE_SIMULATOR がなければ iPhone SE (3rd generation)（iPhone の画面はこの大きさにもスクロールせずに収める、
+# Issue #121）。名前を選んで、その名前のシミュレーターがなければ、同じ名前の機種で作る（入っていないランナーでも流せるように）。
 # Watch のシミュレーターも同じく WATCH_SIMULATOR で選べ、なければいちばん小さい画面の Apple Watch SE 3 (40mm) のうち、
 # いちばん新しい OS のもの（Watch の画面はこの大きさにスクロールせずに収める、Issue #122）
 set -eu
 cd "$(dirname "$0")/.."
 
 usage() {
-  echo "使い方: sh scripts/ui-test.sh [mac|iphone|watch] [<クラス>[/<メソッド>]] [<回数>]" >&2
+  echo "使い方: sh scripts/ui-test.sh [mac|iphone|iphone-se|watch] [<クラス>[/<メソッド>]] [<回数>]" >&2
   exit 2
 }
 
@@ -63,15 +67,35 @@ case "$platform" in
     scheme=Nanaichi
     destination='platform=macOS'
     ;;
-  iphone)
-    out=.uitest-iphone
+  iphone | iphone-se)
+    out=.uitest-$platform
     scheme=NanaichiPhone
-    # 名前が IPHONE_SIMULATOR に合う（なければ名前が iPhone で始まる）もののうち、いちばん新しい OS のもの
-    udid=$(xcrun simctl list devices available --json |
-      jq -r --arg name "${IPHONE_SIMULATOR:-}" '[.devices | to_entries[]
-        | (.key | capture("iOS-(?<major>[0-9]+)-(?<minor>[0-9]+)") | [(.major | tonumber), (.minor | tonumber)]) as $version
-        | .value[] | select(if $name == "" then (.name | startswith("iPhone")) else .name == $name end)
-        | {version: $version, udid}] | sort_by(.version) | last | .udid // empty')
+    name=${IPHONE_SIMULATOR:-}
+    if [ "$platform" = iphone-se ]; then
+      name=${IPHONE_SIMULATOR:-iPhone SE (3rd generation)}
+    fi
+    # 名前が $name に合う（なければ名前が iPhone で始まる）もののうち、いちばん新しい OS のもの
+    find_iphone() {
+      xcrun simctl list devices available --json |
+        jq -r --arg name "$name" '[.devices | to_entries[]
+          | (.key | capture("iOS-(?<major>[0-9]+)-(?<minor>[0-9]+)") | [(.major | tonumber), (.minor | tonumber)]) as $version
+          | .value[] | select(if $name == "" then (.name | startswith("iPhone")) else .name == $name end)
+          | {version: $version, udid}] | sort_by(.version) | last | .udid // empty'
+    }
+    udid=$(find_iphone)
+    if [ -z "$udid" ] && [ -n "$name" ]; then
+      # 同じ名前の機種に対応した iOS のうち、いちばん新しいもので作る
+      created=$(xcrun simctl list runtimes available --json |
+        jq -r --arg name "$name" '[.runtimes[] | select(.platform == "iOS") | . as $runtime
+          | .supportedDeviceTypes[] | select(.name == $name)
+          | {version: ($runtime.version | split(".") | map(tonumber)), runtime: $runtime.identifier, type: .identifier}]
+          | sort_by(.version) | last | if . == null then empty else "\(.type) \(.runtime)" end')
+      if [ -n "$created" ]; then
+        # shellcheck disable=SC2086 # 機種と OS の識別子の2つに分ける
+        xcrun simctl create "$name" $created >/dev/null
+        udid=$(find_iphone)
+      fi
+    fi
     if [ -z "$udid" ]; then
       echo "iPhone のシミュレーターがありません（xcodebuild -downloadPlatform iOS で入れる）" >&2
       exit 1

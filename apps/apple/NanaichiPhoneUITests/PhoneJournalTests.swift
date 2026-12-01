@@ -3,7 +3,7 @@ import XCTest
 /// iPhone で、送れなかったジャーナル記入を失わずに扱う（Issue #80）。前のセッションの記入は送り直させない（Issue #88）。
 ///
 /// はじめの数回の記入を、少し待ってから送れなかったことにして起動する（`NANAICHI_FAIL_JOURNAL_WRITES`、
-/// `DebugFailingJournalWrites`）。待っている間に入力欄に書き足す。送り直すときの ID・本文・タグが最初と同じことは、
+/// `DebugFailingJournalWrites`）。待っている間に入力欄に書き足す。記入は鉛筆のボタンで開くシートで書く（Issue #121）。送り直すときの ID・本文・タグが最初と同じことは、
 /// 画面からは見えないので NanaichiKit の `JournalDraftTests` で確かめる
 final class PhoneJournalTests: XCTestCase {
     override func setUp() {
@@ -72,12 +72,18 @@ final class PhoneJournalTests: XCTestCase {
     @MainActor
     private func send(_ app: XCUIApplication) {
         let body = app.textViews["journal.body"]
-        tap(app.buttons["journal.sendFromKeyboard"], until: .equals({ body.value as? String }, "", "送ったあとの入力欄の本文"))
+        tap(app.buttons["journal.send"], until: .equals({ body.value as? String }, "", "送ったあとの入力欄の本文"))
+    }
+
+    /// 鉛筆のボタンで記入のシートを開く
+    @MainActor
+    private func openJournal(_ app: XCUIApplication) {
+        tap(app.buttons["toolbar.journal"], until: .appears(app.textViews["journal.body"], failure: "記入のシートが開かない"))
     }
 
     @MainActor
-    private func dismissKeyboard(_ app: XCUIApplication) {
-        tap(app.buttons["journal.dismissKeyboard"], until: .disappears(app.keyboards.firstMatch, failure: "キーボードが閉じない"))
+    private func closeJournal(_ app: XCUIApplication) {
+        tap(app.buttons["journal.close"], until: .disappears(app.textViews["journal.body"], failure: "記入のシートが閉じない"))
     }
 
     /// 帯の `index` 番目の記入のボタン
@@ -108,6 +114,7 @@ final class PhoneJournalTests: XCTestCase {
     @MainActor
     func testUnsentEntriesStayInTheBandWhileAppending() throws {
         let app = launchInSession(failingWrites: 2)
+        openJournal(app)
         let body = app.textViews["journal.body"]
         type("A", into: body, toRead: "A")
         send(app)
@@ -120,8 +127,15 @@ final class PhoneJournalTests: XCTestCase {
         type("C", into: body, toRead: "C")
         waitForUnsent(app, ["A", "B"])
         waitForInput(app, toRead: "C")
-        dismissKeyboard(app)
         attachScreenshot(named: "12-送れなかった記入")
+
+        // シートを閉じても、送れなかった記入があることが鉛筆のボタンでわかる。開き直すと帯と書きかけの本文が残っている
+        closeJournal(app)
+        XCTAssertEqual(app.buttons["toolbar.journal"].value as? String, "送れなかった記入あり", "鉛筆のボタンで送れなかった記入に気づけない")
+        attachScreenshot(named: "12b-送れなかった記入があるときの鉛筆のボタン")
+        openJournal(app)
+        waitForUnsent(app, ["A", "B"])
+        waitForInput(app, toRead: "C")
 
         // 3回目からは送れる
         press("resend", of: "A", at: 0, in: app, until: ["B"])
@@ -137,21 +151,28 @@ final class PhoneJournalTests: XCTestCase {
     @MainActor
     func testUnsentEntryAfterTheSessionEnds() throws {
         let app = launchInSession(failingWrites: 2)
+        openJournal(app)
         let body = app.textViews["journal.body"]
         type("A", into: body, toRead: "A")
         send(app)
         waitForInput(app, toRead: "A")
         XCTAssertTrue(app.staticTexts["journal.error"].exists, "送れなかった文言が出ない")
         XCTAssertFalse(app.otherElements["journal.unsent"].exists, "書き足していないのに帯が出る")
+        // 入力欄に戻した本文も、シートを閉じると鉛筆のボタンで気づける
+        closeJournal(app)
+        XCTAssertEqual(app.buttons["toolbar.journal"].value as? String, "送れなかった記入あり", "入力欄に戻した記入に鉛筆のボタンで気づけない")
+        openJournal(app)
 
         send(app)
         type("B", into: body, toRead: "B")
         waitForUnsent(app, ["A"])
-        dismissKeyboard(app)
+        closeJournal(app)
 
+        // セッションの外でも、送れなかった記入が残っていれば鉛筆のボタンでシートを開ける
         tap(
             app.buttons["operation.End"], until: .appears(app.staticTexts["summary.title"], failure: "セッションが終わらない"),
             failsOn: [app.staticTexts["timer.error"]])
+        openJournal(app)
         XCTAssertEqual(unsentBodies(app), ["A"], "セッションが終わると帯の記入が消える")
         XCTAssertFalse(unsentButton(app, "resend").isEnabled, "セッションの外で送り直せる")
         XCTAssertFalse(unsentButton(app, "returnToInput").isEnabled, "セッションの外で入力欄に戻せる")
@@ -192,6 +213,7 @@ final class PhoneJournalTests: XCTestCase {
     @MainActor
     func testUnsentEntriesFromThePreviousSessionCannotBeResent() throws {
         let app = launchInSession(failingWrites: 3)
+        openJournal(app)
         let body = app.textViews["journal.body"]
         type("A", into: body, toRead: "A")
         send(app)
@@ -200,13 +222,14 @@ final class PhoneJournalTests: XCTestCase {
         send(app)
         type("C", into: body, toRead: "C")
         waitForUnsent(app, ["A", "B"])
-        dismissKeyboard(app)
         XCTAssertFalse(app.staticTexts["journal.unsent.previousSession"].exists, "今のセッションの記入に説明が出る")
+        closeJournal(app)
 
         tap(
             app.buttons["operation.End"], until: .appears(app.staticTexts["summary.title"], failure: "セッションが終わらない"),
             failsOn: [app.staticTexts["timer.error"]])
         startSession(app)
+        openJournal(app)
         waitForUnsent(app, ["A", "B"])
         XCTAssertEqual(
             app.staticTexts.matching(identifier: "journal.unsent.previousSession").count, 2, "前のセッションの記入の説明が出ない")
@@ -218,11 +241,10 @@ final class PhoneJournalTests: XCTestCase {
         attachScreenshot(named: "21-前のセッションの送れなかった記入")
 
         // S2 で C が送れないと帯に並び、C は送り直せる（4回目からは送れる）
-        tap(body, until: .appears(app.buttons["journal.sendFromKeyboard"], failure: "入力欄を押してもキーボードが出ない"))
+        waitForInput(app, toRead: "C")
         send(app)
         type("D", into: body, toRead: "D")
         waitForUnsent(app, ["A", "B", "C"])
-        dismissKeyboard(app)
         XCTAssertEqual(app.staticTexts.matching(identifier: "journal.unsent.previousSession").count, 2)
         XCTAssertTrue(unsentButton(app, "resend", at: 2).isEnabled, "今のセッションの記入を送り直せない")
         press("resend", of: "C", at: 2, in: app, until: ["A", "B"])

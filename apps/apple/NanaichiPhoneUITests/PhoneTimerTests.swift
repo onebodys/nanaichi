@@ -42,8 +42,8 @@ final class PhoneTimerTests: XCTestCase {
     @MainActor
     func testOneRoundOnTheDeviceRecordStore() throws {
         // 8倍なら集中は53秒、ジャーナルは7.5秒、休憩は38秒。iPhone の XCUITest は刻みのたびに描き直す画面で
-        // 1回の操作に数秒かかり、短いジャーナルの間に操作が間に合わないことがある。そこで、ジャーナルから集中への
-        // 切り替わりを手動にし、ジャーナルが終わったら切り替え待ちで止まるようにして、そこで書いて進める
+        // 1回の操作に数秒かかり、短いジャーナルの間に書ききれないことがある。そこで、ジャーナルから集中への
+        // 切り替わりを手動にし、ジャーナルが終わったら切り替え待ちで止まるようにして、書き終えてから進める
         let timeScale = 8.0
         func phaseTimeout(minutes: Double) -> TimeInterval { minutes * 60 / timeScale + 20 }
 
@@ -65,27 +65,30 @@ final class PhoneTimerTests: XCTestCase {
             app.buttons["operation.Resume"], until: .disappears(app.staticTexts["timer.paused"], failure: "再開しない"),
             failsOn: timerError(app))
 
-        // ジャーナルが終わると、集中を始めるのを待つ。ジャーナルに入ったときに入力欄にカーソルが置かれ、キーボードが出ている
-        let advance = app.buttons["operation.Advance"]
-        XCTAssertTrue(advance.waitForExistence(timeout: phaseTimeout(minutes: 8)), "ジャーナルのあとの切り替え待ちにならない")
-        waitFor(app, "timer.phase", toRead: "切り替え待ち")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "ジャーナルに入ってもキーボードが出ない")
+        // ジャーナルに入ると記入のシートが開き、入力欄にカーソルが置かれてキーボードが出る。書いて送り、シートを閉じると、
+        // ジャーナルが終わって集中を始めるのを待っている
         let body = app.textViews["journal.body"]
+        XCTAssertTrue(body.waitForExistence(timeout: phaseTimeout(minutes: 7)), "ジャーナルに入っても記入のシートが開かない")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "ジャーナルに入ってもキーボードが出ない")
         type("1セット目の振り返り", into: body, toRead: "1セット目の振り返り")
         type("\n次は見出しを直す", into: body, toRead: "1セット目の振り返り\n次は見出しを直す", "Return で改行しない")
         attachScreenshot(named: "04-ジャーナルを書いている")
-        tap(app.buttons["journal.sendFromKeyboard"], until: .equals({ body.value as? String }, "", "送ったあとの入力欄の本文"))
-        tap(app.buttons["journal.dismissKeyboard"], until: .disappears(app.keyboards.firstMatch, failure: "キーボードが閉じない"))
+        tap(app.buttons["journal.send"], until: .equals({ body.value as? String }, "", "送ったあとの入力欄の本文"))
+        tap(app.buttons["journal.close"], until: .disappears(body, failure: "記入のシートが閉じない"))
+        let advance = app.buttons["operation.Advance"]
+        XCTAssertTrue(advance.waitForExistence(timeout: phaseTimeout(minutes: 1)), "ジャーナルのあとの切り替え待ちにならない")
+        waitFor(app, "timer.phase", toRead: "切り替え待ち")
         attachScreenshot(named: "05-記入して切り替え待ち")
         tap(advance, until: .reads(app, "timer.position", "1ラウンド目・2セット目"), failsOn: timerError(app))
         waitFor(app, "timer.phase", toRead: "集中")
 
-        // 2セット目のジャーナルのあとも切り替え待ちになるので進める。3セット目のジャーナルのあとは休憩に自動で入る
-        XCTAssertTrue(advance.waitForExistence(timeout: phaseTimeout(minutes: 8)), "2セット目のジャーナルのあとの切り替え待ちにならない")
-        dismissKeyboardIfShown(app)
+        // 2セット目のジャーナルのあとも切り替え待ちになるので進める。3セット目のジャーナルのあとは休憩に自動で入る。
+        // どちらのジャーナルでも記入のシートが開くので閉じる
+        closeJournalSheet(app, within: phaseTimeout(minutes: 7), "2セット目のジャーナルで記入のシートが開かない")
+        XCTAssertTrue(advance.waitForExistence(timeout: phaseTimeout(minutes: 1)), "2セット目のジャーナルのあとの切り替え待ちにならない")
         tap(advance, until: .reads(app, "timer.position", "1ラウンド目・3セット目"), failsOn: timerError(app))
-        waitFor(app, "timer.phase", toRead: "休憩", timeout: phaseTimeout(minutes: 8))
-        dismissKeyboardIfShown(app)
+        closeJournalSheet(app, within: phaseTimeout(minutes: 7), "3セット目のジャーナルで記入のシートが開かない")
+        waitFor(app, "timer.phase", toRead: "休憩", timeout: phaseTimeout(minutes: 1))
         attachScreenshot(named: "06-休憩")
         waitFor(app, "timer.position", toRead: "2ラウンド目・1セット目", timeout: phaseTimeout(minutes: 5))
         waitFor(app, "timer.phase", toRead: "集中")
@@ -152,9 +155,14 @@ final class PhoneTimerTests: XCTestCase {
         attachScreenshot(named: "11-閉じている間に届いた通知")
     }
 
+    /// ジャーナルに入って開いた記入のシートを閉じる
     @MainActor
-    private func dismissKeyboardIfShown(_ app: XCUIApplication) {
-        let done = app.buttons["journal.dismissKeyboard"]
-        if done.exists, done.isHittable { done.tap() }
+    private func closeJournalSheet(
+        _ app: XCUIApplication, within timeout: TimeInterval, _ failure: String, file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let close = app.buttons["journal.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: timeout), failure, file: file, line: line)
+        tap(close, until: .disappears(close, failure: "記入のシートが閉じない"), file: file, line: line)
     }
 }
