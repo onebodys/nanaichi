@@ -87,7 +87,7 @@ extension ThisDevice {
                     },
                     signOut: {}, forget: {})
             }
-            return AccountGateway(restore: { _ in .signedIn(signedIn()) }, signIn: { _ in .signedIn(signedIn()) })
+            return AccountGateway(restore: { _ in .signedIn(signedIn()) }, signIn: { _, _ in .signedIn(signedIn()) })
         }
     }
 

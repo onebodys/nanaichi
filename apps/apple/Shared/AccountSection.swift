@@ -1,3 +1,4 @@
+import NanaichiAccount
 import SwiftUI
 
 /// アカウント（GLOSSARY の「記録先」）の欄。ログインしていなければこの端末の記録先で動き、ログインすると
@@ -12,19 +13,16 @@ struct AccountSection<Services: RecordStoreServices>: View {
         Section {
             switch model.account {
             case .signedOut:
-                LabeledContent {
-                    Button("ログインして同期") { Task { await model.signIn() } }
-                        .accessibilityIdentifier("account.signIn")
-                } label: {
-                    Text("ログインしていません")
-                    Text("記録は\(device) に保存されています。ログインすると、他の端末とも同期できます。")
-                }
-            case .signingIn:
+                signedOut
+            case .signingIn(let provider):
                 LabeledContent {
                     ProgressView().controlSize(.small)
                 } label: {
                     Text("ログインしています")
-                    Text("ブラウザの画面で Google のアカウントを選んでください。")
+                    switch provider {
+                    case .apple: Text("ブラウザの画面で Apple アカウントでサインインしてください。")
+                    case .google: Text("ブラウザの画面で Google のアカウントを選んでください。")
+                    }
                 }
             case .signedIn(let user):
                 LabeledContent {
@@ -60,4 +58,70 @@ struct AccountSection<Services: RecordStoreServices>: View {
                 .foregroundStyle(.secondary)
         }
     }
+
+    /// ログインのボタン。Mac は凍結中なので、Google にログインする「ログインして同期」のまま変えない（Issue #140）。
+    /// iPhone は Apple と Google を選べる（ADR 0036）
+    @ViewBuilder private var signedOut: some View {
+        #if os(macOS)
+            LabeledContent {
+                Button("ログインして同期") { Task { await model.signIn(.google) } }
+                    .accessibilityIdentifier("account.signIn")
+            } label: {
+                Text("ログインしていません")
+                Text("記録は\(device) に保存されています。ログインすると、他の端末とも同期できます。")
+            }
+        #else
+            VStack(alignment: .leading, spacing: 2) {
+                Text("ログインしていません")
+                Text("記録は\(device) に保存されています。ログインすると、他の端末とも同期できます。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            VStack(spacing: 12) {
+                SignInWithAppleButton { Task { await model.signIn(.apple) } }
+                    .accessibilityIdentifier("account.signIn.apple")
+                Button { Task { await model.signIn(.google) } } label: {
+                    Text("Google でログイン")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.roundedRectangle(radius: 10))
+                // UI テストはこれまでの「ログインして同期」と同じ名前で、ログインのボタンを押す
+                .accessibilityIdentifier("account.signIn")
+            }
+            .padding(.vertical, 4)
+        #endif
+    }
 }
+
+#if !os(macOS)
+    /// 「Appleでサインイン」のボタン。純正の `ASAuthorizationAppleIDButton` は使わず、Google と同じく
+    /// ブラウザの画面（`ASWebAuthenticationSession`）で Apple のログインを開く（ADR 0036）。
+    /// 見た目は Sign in with Apple のボタンの指針（Human Interface Guidelines）に合わせる。黒地に白（ダークでは白地に黒）、
+    /// ロゴと文言は同じ色、文言は Apple が決めた日本語、高さは 44pt 以上、ほかのログインのボタンより目立たなくしない
+    private struct SignInWithAppleButton: View {
+        let action: () -> Void
+        @Environment(\.colorScheme) private var colorScheme
+
+        var body: some View {
+            Button(action: action) {
+                Label("Appleでサインイン", systemImage: "apple.logo")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(AppleButtonStyle(dark: colorScheme == .dark))
+        }
+    }
+
+    private struct AppleButtonStyle: ButtonStyle {
+        let dark: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .foregroundStyle(dark ? Color.black : .white)
+                .background(dark ? Color.white : .black, in: .rect(cornerRadius: 10))
+                .opacity(configuration.isPressed ? 0.7 : 1)
+        }
+    }
+#endif
