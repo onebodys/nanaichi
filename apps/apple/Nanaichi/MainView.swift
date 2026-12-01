@@ -88,3 +88,6 @@ private struct JournalPane: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 }
+
+// 一時的: Mac のアプリだけがビルドできなくなることを CI で確かめる（Issue #140）。すぐ戻す
+private let breakMacBuildOnPurpose: Int = "not an Int"
