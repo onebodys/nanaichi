@@ -78,12 +78,18 @@ final class PhoneJournalTests: XCTestCase {
     /// 鉛筆のボタンで記入のシートを開く
     @MainActor
     private func openJournal(_ app: XCUIApplication) {
-        tap(app.buttons["toolbar.journal"], until: .appears(app.textViews["journal.body"], failure: "記入のシートが開かない"))
+        tap(app.buttons["toolbar.journal"], until: .appears(app.buttons["journal.close"], failure: "記入のシートが開かない"))
     }
 
     @MainActor
     private func closeJournal(_ app: XCUIApplication) {
-        tap(app.buttons["journal.close"], until: .disappears(app.textViews["journal.body"], failure: "記入のシートが閉じない"))
+        tap(app.buttons["journal.close"], until: .disappears(app.buttons["journal.close"], failure: "記入のシートが閉じない"))
+    }
+
+    /// 鉛筆のボタンが、送れずに残っている記入があることを示す（赤い点）か
+    @MainActor
+    private func pencilShowsUnsent(_ app: XCUIApplication, _ expected: Bool) -> ScreenChange {
+        .equals({ app.buttons["toolbar.journal"].value as? String }, expected ? "送れなかった記入あり" : "", "鉛筆のボタンの赤い点")
     }
 
     /// 帯の `index` 番目の記入のボタン
@@ -153,15 +159,16 @@ final class PhoneJournalTests: XCTestCase {
         let app = launchInSession(failingWrites: 2)
         openJournal(app)
         let body = app.textViews["journal.body"]
+        // 送ってすぐシートを閉じても、送れずに入力欄に戻ったことに鉛筆のボタンで気づける
         type("A", into: body, toRead: "A")
         send(app)
+        closeJournal(app)
+        XCTAssertFalse(app.buttons["toolbar.journal"].value as? String == "送れなかった記入あり", "送る前から赤い点が付く")
+        waitFor(pencilShowsUnsent(app, true), timeout: failureTimeout)
+        openJournal(app)
         waitForInput(app, toRead: "A")
         XCTAssertTrue(app.staticTexts["journal.error"].exists, "送れなかった文言が出ない")
         XCTAssertFalse(app.otherElements["journal.unsent"].exists, "書き足していないのに帯が出る")
-        // 入力欄に戻した本文も、シートを閉じると鉛筆のボタンで気づける
-        closeJournal(app)
-        XCTAssertEqual(app.buttons["toolbar.journal"].value as? String, "送れなかった記入あり", "入力欄に戻した記入に鉛筆のボタンで気づけない")
-        openJournal(app)
 
         send(app)
         type("B", into: body, toRead: "B")
@@ -206,6 +213,35 @@ final class PhoneJournalTests: XCTestCase {
         if copy.exists { copy.tap() }
 
         press("discard", of: "A", at: 0, in: app, until: [])
+    }
+
+    /// 送れずに入力欄に戻った本文だけが残ったままセッションが終わると、シートの上に終わったことが出て、本文は入力欄の
+    /// 代わりに出る（長押しでコピーできる）。捨てると赤い点が消え、セッションの外では鉛筆のボタンが押せなくなる
+    @MainActor
+    func testReturnedTextCanBeDiscardedAfterTheSessionEnds() throws {
+        let app = launchInSession(failingWrites: 1)
+        openJournal(app)
+        let body = app.textViews["journal.body"]
+        type("A", into: body, toRead: "A")
+        send(app)
+        waitForInput(app, toRead: "A")
+        closeJournal(app)
+
+        tap(
+            app.buttons["operation.End"], until: .appears(app.staticTexts["summary.title"], failure: "セッションが終わらない"),
+            failsOn: [app.staticTexts["timer.error"]])
+        waitFor(pencilShowsUnsent(app, true))
+        openJournal(app)
+        XCTAssertTrue(app.staticTexts["journal.ended"].waitForExistence(timeout: 5), "セッションが終わったことが出ない")
+        waitFor(app, "journal.heldBody", toRead: "A")
+        XCTAssertFalse(body.exists, "セッションの外で入力欄が出る")
+        attachScreenshot(named: "14-セッションの外に残った本文")
+
+        let held = app.staticTexts["journal.heldBody"]
+        tap(app.buttons["journal.discardHeldBody"], until: .disappears(held, failure: "残った本文を捨てられない"))
+        closeJournal(app)
+        waitFor(pencilShowsUnsent(app, false))
+        XCTAssertFalse(app.buttons["toolbar.journal"].isEnabled, "書くものがないのにセッションの外で記入のシートを開ける")
     }
 
     /// S1 で A と B が送れず帯に残る → S1 を終えて S2 を始める → A と B は前のセッションの記入として説明が出て、
