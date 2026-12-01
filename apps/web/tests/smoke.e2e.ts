@@ -4,6 +4,7 @@ import { expect } from "e2e";
 test("ログイン画面が表示される", async ({ app, screen }) => {
   await app.open("/login");
   await expect(screen.getByRole("heading", { name: "nanaichi" })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Appleでサインイン" })).toBeVisible();
   await expect(screen.getByRole("button", { name: "Google でログイン" })).toBeVisible();
 });
 
