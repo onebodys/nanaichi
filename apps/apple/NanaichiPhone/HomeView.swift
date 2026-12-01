@@ -8,7 +8,8 @@ import UIKit
 struct HomeView: View {
     let timer: TimerModel
     /// ほかのシート（アカウントの画面、取り込むかの確かめ）を出している。シートは1つずつしか出せないので、
-    /// その間はジャーナルのフェーズに入っても記入のシートを自動で開かない
+    /// その間はジャーナルのフェーズに入っても記入のシートを自動で開かない。閉じたときにも開き直さない（閉じていく
+    /// 途中に出そうとすると出せずに `showsJournal` が true のまま残り、鉛筆のボタンで開けなくなりうる）
     let presentingOther: Bool
     /// アカウントの画面を開く
     let openAccount: () -> Void
