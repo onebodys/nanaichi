@@ -83,6 +83,9 @@ func debugBackend(_ backend: any Backend) -> any Backend {
         func editJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
             -> Result<JournalEntry, BackendError>
         { await base.editJournalEntry(id: id, body: body, tags: tags) }
+        func writeRecordedJournalEntry(id: JournalEntryId, body: String, tags: [TagName], recording: Recording) async
+            -> Result<JournalEntry, BackendError>
+        { await base.writeRecordedJournalEntry(id: id, body: body, tags: tags, recording: recording) }
         func deleteJournalEntry(id: JournalEntryId) async -> Result<DeletedJournalEntry, BackendError> {
             await base.deleteJournalEntry(id: id)
         }

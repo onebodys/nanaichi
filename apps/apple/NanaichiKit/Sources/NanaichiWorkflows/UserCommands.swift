@@ -43,6 +43,19 @@ public func writeJournalEntryCommand(
         }
 }
 
+/// 録音から来た記入も、自動終了の時刻が延びうるので、書いたあとのスナップショットもあわせて知らせる（ADR 0012・0031）
+public func writeRecordedJournalEntryCommand(
+    _ store: some WriteJournalEntryStore, id: JournalEntryId, body: String, tags: [TagName], recording: Recording,
+    now: Instant
+) throws -> Result<Executed<JournalEntry>, WriteJournalEntryError> {
+    try writeRecordedJournalEntry(store, id: id, body: body, tags: tags, recording: recording, now: now)
+        .tryMap { entry in
+            Executed(
+                value: entry,
+                messages: [.journalEntrySaved(entry), .sessionChanged(try getCurrentSession(store, now: now))])
+        }
+}
+
 public func editJournalEntryCommand(
     _ store: some JournalEntryStore, id: JournalEntryId, body: String, tags: [TagName], now: Instant
 ) throws -> Result<Executed<JournalEntry>, EditJournalEntryError> {

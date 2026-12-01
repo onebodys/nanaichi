@@ -10,7 +10,7 @@ import NanaichiPresentation
 // Watch はスナップショットからドメインの関数でタイマーの状態を計算して出す（ADR 0003）。
 //
 // 頼みごとを足すとき（音声入力の録音、#74）は、`WatchMessage` と `PhoneMessage` に種類を足す。
-// 録音のファイルは WatchConnectivity のファイルの転送で送り、添える情報をここの型で書く
+// 録音のファイルは WatchConnectivity のファイルの転送で送り、添える情報は `WatchRecording` に書く
 
 /// Watch から iPhone への頼み。iPhone は `PhoneMessage` で答える。
 ///
@@ -315,6 +315,46 @@ public func answerWatch(
             return answer
         }
     }
+}
+
+/// Watch が録音したもの（GLOSSARY の「録音」、ADR 0031）。録音のファイルと一緒に iPhone に送る。
+///
+/// `id` は Watch が録音するときに発行する録音の ID で、文字にした本文を書く記入の ID にそのまま使う（送り直しても1件になる）。
+/// `session` と `recordStore` は、録音したときに Watch が画面に出していたセッションと記録先
+public struct WatchRecording: Hashable, Sendable, Codable {
+    public let id: JournalEntryId
+    public let recordedAt: Instant
+    public let session: SessionId
+    public let recordStore: RecordStoreId
+
+    public init(id: JournalEntryId, recordedAt: Instant, session: SessionId, recordStore: RecordStoreId) {
+        self.id = id
+        self.recordedAt = recordedAt
+        self.session = session
+        self.recordStore = recordStore
+    }
+}
+
+/// 録音を文字にした本文を、記入として書かなかった理由
+public enum RecordingRefused: Error, Hashable, Sendable {
+    /// Watch が録音したときの記録先と、iPhone のいまの記録先が違う（ログイン・ログアウトした、この端末の記録を消した）
+    case recordStoreChanged
+    /// 記録先が書かなかった。録音した時刻にセッションが終わっていた（`rejected(.recordedAfterSessionEnded)`）、
+    /// 録音したときのセッションが記録先にない（`rejected(.sessionNotFound)`）、記録先に届かなかった、など
+    case backend(BackendError)
+}
+
+/// iPhone が、Watch の録音 `recording` を文字にした本文 `body` を、いまの記録先 `backend`（その印が `recordStore`）に、
+/// 録音したときのセッションの記入として録音した時刻で書く。Watch が録音したときに見ていた記録先が、いまのものと違えば書かずに断る。
+/// 記録先は呼ぶたびに読み直して渡す（文字にするあいだにログイン・ログアウトしていることがある）
+public func writeWatchRecording(
+    _ recording: WatchRecording, body: String, tags: [TagName], using backend: any Backend, recordStore: RecordStoreId
+) async -> Result<JournalEntry, RecordingRefused> {
+    guard recording.recordStore == recordStore else { return .failure(.recordStoreChanged) }
+    return await backend.writeRecordedJournalEntry(
+        id: recording.id, body: body, tags: tags,
+        recording: Recording(recordedAt: recording.recordedAt, session: recording.session)
+    ).mapError(RecordingRefused.backend)
 }
 
 /// WatchConnectivity で送るデータにする・データから戻す。両方のアプリは一緒に入れ替わるので、版をまたいだ形は考えない

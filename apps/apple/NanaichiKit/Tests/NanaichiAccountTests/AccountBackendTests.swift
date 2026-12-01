@@ -56,6 +56,20 @@ private let calls: [ApiCall] = [
         name: "ジャーナル記入を書く", method: "POST", path: "/api/journal-entries",
         body: #"{"id":"\#(entryId.rawValue)","body":"設計を読んだ","tags":["reading","設計"]}"#, fixture: "writeEntry",
         run: { returns(await $0.writeJournalEntry(id: entryId, body: "設計を読んだ", tags: [reading, design]), $1) }),
+    // 応答は画面から書いた記入と同じ形（記入）なので、同じ応答の例を返させる
+    ApiCall(
+        name: "Watch の録音から来たジャーナル記入を書く", method: "POST", path: "/api/journal-entries",
+        body: #"""
+            {"id":"\#(entryId.rawValue)","body":"設計を読んだ","tags":["reading"],
+             "recording":{"recordedAt":"2100-01-01T00:09:00.000Z","session":"\#(sessionId.rawValue)"}}
+            """#,
+        fixture: "writeEntry",
+        run: {
+            returns(
+                await $0.writeRecordedJournalEntry(
+                    id: entryId, body: "設計を読んだ", tags: [reading],
+                    recording: Recording(recordedAt: before, session: sessionId)), $1)
+        }),
     ApiCall(
         name: "ジャーナル記入を編集する", method: "PATCH", path: "/api/journal-entries/\(entryId.rawValue)",
         body: #"{"body":"ふりかえり","tags":["reading"]}"#, fixture: "writeEntry2",
@@ -170,6 +184,21 @@ struct AccountBackendTests {
 
         #expect(await backend.operateSession(id: eventId, kind: .pause, session: sessionId) == .failure(.rejected(code)))
         #expect(signedOut.value == 0)
+    }
+
+    @Test(
+        "録音から来た記入が断られたら、録音した時刻にセッションが終わっていた・セッションが記録にない、の種類で返る",
+        arguments: [
+            (409, "RECORDED_AFTER_SESSION_ENDED", ApiErrorCode.recordedAfterSessionEnded),
+            (404, "SESSION_NOT_FOUND", .sessionNotFound),
+        ])
+    func recordingRejected(_ status: Int, _ error: String, _ code: ApiErrorCode) async {
+        let backend = backend(StubServer(.text(status, #"{"error":"\#(error)"}"#)))
+
+        let result = await backend.writeRecordedJournalEntry(
+            id: entryId, body: "録音した", tags: [], recording: Recording(recordedAt: before, session: sessionId))
+
+        #expect(result == .failure(.rejected(code)))
     }
 
     @Test("ログインしている人の名前とメールアドレスを読み、メールアドレスは伏せて持つ")
