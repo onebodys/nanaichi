@@ -271,7 +271,10 @@ jobs:
       # スクリーンショットへのリンクを PR にコメントする
       pull-requests: write
     steps:
+      # このジョブは push しないので、トークンを git の設定に残さない
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - run: |
           xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
           echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
