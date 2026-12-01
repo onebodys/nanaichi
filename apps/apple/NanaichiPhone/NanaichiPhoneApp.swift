@@ -80,7 +80,7 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         Task { [model, device] in
             #if DEBUG
                 await runSelfCheckIfAsked()
-                await applyDebugAdvanceMode(ProcessInfo.processInfo.environment, to: device)
+                await applyDebugAdvanceMode(ProcessInfo.processInfo.debugLaunchEnvironment, to: device)
             #endif
             model.start()
         }
@@ -160,7 +160,7 @@ final class PhoneServices: RecordStoreServices {
 private func reusesSavedRecordStoreTags(_ database: DeviceDatabaseLocation) -> Bool {
     if case .inMemory = database { return false }
     #if DEBUG
-        if ProcessInfo.processInfo.environment["NANAICHI_RESET_DATABASE"] == "1" { return false }
+        if ProcessInfo.processInfo.debugLaunchEnvironment["NANAICHI_RESET_DATABASE"] == "1" { return false }
     #endif
     return true
 }
@@ -168,7 +168,7 @@ private func reusesSavedRecordStoreTags(_ database: DeviceDatabaseLocation) -> B
 /// XCUITest がダークの見た目を撮るための明るさ（`NANAICHI_APPEARANCE`）。デバッグのビルドにだけある
 private func debugColorScheme() -> ColorScheme? {
     #if DEBUG
-        switch ProcessInfo.processInfo.environment["NANAICHI_APPEARANCE"] {
+        switch ProcessInfo.processInfo.debugLaunchEnvironment["NANAICHI_APPEARANCE"] {
         case "Dark": return .dark
         case "Light": return .light
         default: return nil

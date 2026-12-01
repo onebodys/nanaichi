@@ -3,3 +3,4 @@ Nanaichi.xcodeproj/
 .uitest-iphone/
 .uitest-watch/
 .uitest-iphone-se/
+.e2e-build/

@@ -1,0 +1,4 @@
+# e2e の出力（https://e2e.tester.army）
+.e2e/
+# agent-device の状態とランナーのビルド（scripts/e2e.sh の AGENT_DEVICE_HOME）
+.agent-device/

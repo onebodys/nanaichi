@@ -10,7 +10,7 @@ import NanaichiDomain
 /// 画面が使う記録先。デバッグのビルドでは、XCUITest のためにジャーナル記入を送れなかったことにできる（`DebugFailingJournalWrites`）
 func debugBackend(_ backend: any Backend) -> any Backend {
     #if DEBUG
-        return DebugFailingJournalWrites.wrapping(backend, ProcessInfo.processInfo.environment)
+        return DebugFailingJournalWrites.wrapping(backend, ProcessInfo.processInfo.debugLaunchEnvironment)
     #else
         return backend
     #endif

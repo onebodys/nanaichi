@@ -179,6 +179,9 @@ catalogs:
     '@cloudflare/vitest-plugin':
       specifier: 1.4.10
       version: 1.4.10
+    '@e2e-dev/mobile':
+      specifier: 0.12.5
+      version: 0.12.5
     '@e2e-dev/web':
       specifier: 0.15.3
       version: 0.15.3
@@ -277,6 +280,15 @@ importers:
       vite-plus:
         specifier: 'catalog:'
         version: 1.4.0(@types/node@25.9.9)(@vitest/ui@5.0.5)(esbuild@0.28.2)(jiti@2.7.0)(typescript@7.0.2)(yaml@2.9.1)
+
+  apps/apple/e2e:
+    devDependencies:
+      '@e2e-dev/mobile':
+        specifier: 'catalog:'
+        version: 0.12.5(e2e@0.21.3)
+      e2e:
+        specifier: 'catalog:'
+        version: 0.21.3
 
   apps/web:
     dependencies:
@@ -634,6 +646,16 @@ packages:
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
     engines: {node: '>=12'}
+
+  '@e2e-dev/mobile@0.12.5':
+    resolution: {integrity: sha512-mKQOZDiJ9M4aQig+5tOafZXnjFoFtsg2/E4QG+WRQ9nsE0nH7Qp4WC7Kl2XTTCQXRXad/3qgHzEnmNmaJJ54jA==}
+    engines: {node: ^22.22.3 || >=24.8.0}
+    peerDependencies:
+      ai: ^7.0.0
+      e2e: '>=0.15.0 <1'
+    peerDependenciesMeta:
+      ai:
+        optional: true
 
   '@e2e-dev/web@0.15.3':
     resolution: {integrity: sha512-S15TxVQsSTvjEd00r/fZs0tX/gvq53EhWMtSCYhydnMA9QdfE83GpgiXeRqrBDzNhfbm6f1TwJeANw+qW/4T4A==}
@@ -2542,6 +2564,16 @@ packages:
   '@yuku-toolchain/types@0.19.0':
     resolution: {integrity: sha512-tFkNbsP4WXX9UMUC5syJGdK9dPMLK0PPaIuXCcCYH75sZ8MrebfBZ2XvCILRTw8AgLivSSCfDa4R67iYBDa4Kg==}
 
+  agent-device@0.21.35:
+    resolution: {integrity: sha512-opESFEhZPCPzCKMOPsxNhlOvqb2+YMyL5ZmTKS/SlN9OfCCvUB9jX905QwkiEn1lUMO1Ua0RnggpdpVyOJi4KA==}
+    engines: {node: '>=22.12'}
+    hasBin: true
+    peerDependencies:
+      ai: ^6.0.0 || ^7.0.0
+    peerDependenciesMeta:
+      ai:
+        optional: true
+
   ansi-regex@5.0.1:
     resolution: {integrity: sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==}
     engines: {node: '>=8'}
@@ -3595,6 +3627,13 @@ snapshots:
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.9
+
+  '@e2e-dev/mobile@0.12.5(e2e@0.21.3)':
+    dependencies:
+      agent-device: 0.21.35
+      e2e: 0.21.3
+      pngjs: 7.0.0
+      zod: 4.6.7
 
   '@e2e-dev/web@0.15.3(e2e@0.21.3)':
     dependencies:
@@ -4771,6 +4810,8 @@ snapshots:
     optional: true
 
   '@yuku-toolchain/types@0.19.0': {}
+
+  agent-device@0.21.35: {}
 
   ansi-regex@5.0.1: {}
 

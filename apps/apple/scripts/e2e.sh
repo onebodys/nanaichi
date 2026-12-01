@@ -1,0 +1,79 @@
+#!/bin/sh
+# iPhone のアプリを iOS のシミュレーターで E2E テスト（e2e と @e2e-dev/mobile、apps/apple/e2e）で確かめる（Issue #75）。
+#
+#   sh scripts/e2e.sh                              すべてのテスト
+#   sh scripts/e2e.sh tests/one-round.e2e.ts       そのファイルだけ（引数は e2e run にそのまま渡す）
+#
+# デバッグのビルドを作ってシミュレーターに入れ、e2e を走らせる。撮った画面は e2e/.e2e/screenshots/<名前>.png に書き出す。
+# シミュレーターは IPHONE_SIMULATOR（名前）で選べ、なければ iPhone 17。その名前のうち、いちばん新しい OS のものを使い、
+# なければ同じ名前の機種で作る。このスクリプトが起動したシミュレーターだけを、通っても落ちても終わったあとに止める。
+#
+# e2e は agent-device でシミュレーターを動かす。agent-device は終わっても常駐し、シミュレーターの中で XCTest の
+# ランナー（xcodebuild）を動かし続けるので、状態の置き場所（AGENT_DEVICE_HOME）をこのワークツリーの e2e/.agent-device に
+# 分け、終わったらその常駐だけを止める。ランナーのビルドもそこに残り、次からは作り直さない
+set -eu
+cd "$(dirname "$0")/.."
+root=$(pwd)
+
+name=${IPHONE_SIMULATOR:-iPhone 17}
+export AGENT_DEVICE_HOME="$root/e2e/.agent-device"
+
+booted=
+cleanup() {
+  daemon="$AGENT_DEVICE_HOME/daemon.json"
+  if [ -f "$daemon" ]; then
+    pid=$(jq -r '.pid // empty' "$daemon")
+    if [ -n "$pid" ]; then
+      kill "$pid" 2>/dev/null || true
+    fi
+  fi
+  if [ -n "$booted" ]; then
+    xcrun simctl shutdown "$booted" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+find_iphone() {
+  xcrun simctl list devices available --json |
+    jq -r --arg name "$name" '[.devices | to_entries[]
+      | (.key | capture("iOS-(?<major>[0-9]+)-(?<minor>[0-9]+)") | [(.major | tonumber), (.minor | tonumber)]) as $version
+      | .value[] | select(.name == $name) | {version: $version, udid}] | sort_by(.version) | last | .udid // empty'
+}
+udid=$(find_iphone)
+if [ -z "$udid" ]; then
+  created=$(xcrun simctl list runtimes available --json |
+    jq -r --arg name "$name" '[.runtimes[] | select(.platform == "iOS") | . as $runtime
+      | .supportedDeviceTypes[] | select(.name == $name)
+      | {version: ($runtime.version | split(".") | map(tonumber)), runtime: $runtime.identifier, type: .identifier}]
+      | sort_by(.version) | last | if . == null then empty else "\(.type) \(.runtime)" end')
+  if [ -z "$created" ]; then
+    echo "${name} のシミュレーターを作れません（xcodebuild -downloadPlatform iOS で入れる）" >&2
+    exit 1
+  fi
+  # shellcheck disable=SC2086 # 機種と OS の識別子の2つに分ける
+  udid=$(xcrun simctl create "$name" $created)
+fi
+
+# 前から起動していたものは simctl boot が断るので、終わっても止めない（scripts/ui-test.sh と同じ）
+booted=$udid
+xcrun simctl boot "$udid" 2>/dev/null || booted=
+xcrun simctl bootstatus "$udid" >/dev/null
+# 新しいシミュレーターは英語のキーボードを初めて出すときに「なぞって入力」の説明を重ねる。説明はもう見たことにしておく
+xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+echo "iPhone のアプリを ${name}（${udid}）で確かめる"
+
+xcodegen generate --quiet
+xcodebuild build \
+  -project Nanaichi.xcodeproj \
+  -scheme NanaichiPhone \
+  -configuration Debug \
+  -destination "platform=iOS Simulator,id=$udid" \
+  -derivedDataPath .e2e-build \
+  -quiet
+# ビルドしたアプリ（e2e.config.ts の appPath）は、テストが入れ直す
+
+cd e2e
+rm -rf .e2e/screenshots
+E2E_IPHONE_SIMULATOR=$udid node_modules/.bin/e2e run "$@"
