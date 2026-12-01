@@ -22,7 +22,8 @@ booted=
 cleanup() {
   daemon="$AGENT_DEVICE_STATE_DIR/daemon.json"
   if [ -f "$daemon" ]; then
-    pid=$(jq -r '.pid // empty' "$daemon")
+    # 書きかけで読めなくても、シミュレーターは止める
+    pid=$(jq -r '.pid // empty' "$daemon" 2>/dev/null || true)
     if [ -n "$pid" ]; then
       kill "$pid" 2>/dev/null || true
     fi
