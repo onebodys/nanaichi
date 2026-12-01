@@ -143,12 +143,15 @@ typealias PhoneModel = RecordStoreModel<PhoneServices>
 final class PhoneServices: RecordStoreServices {
     let backend: any Backend
     let timer: TimerModel
+    /// ジャーナル記入の本文と送れなかった記入。記入のシートを閉じても残し、記録先が替わったら作り直す（Issue #121）
+    let composer: JournalComposer
     /// Watch に送るスナップショットに添える、この記録先の印
     let recordStore: RecordStoreTag
 
     init(backend: any Backend, timer: TimerModel, recordStore: RecordStoreTag) {
         self.backend = backend
         self.timer = timer
+        composer = JournalComposer(timer: timer)
         self.recordStore = recordStore
     }
 
