@@ -197,6 +197,34 @@ describe("Apple を設定していない環境", () => {
   });
 });
 
+describe("Apple の設定が足りない環境", () => {
+  test("Apple のログインは出さず、Google のログインもログイン済みのセッションも止めない", async () => {
+    const { APPLE_KEY_ID: _, ...withoutKeyId } = providers.appleBindings;
+    const partial = await startAuthHarness("me@example.com", withoutKeyId);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const page = openBrowser(partial.request);
+      const google = await pressSignIn(page, "google");
+      const apple = await page.fetchFromPage("/api/auth/sign-in/social", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "apple", callbackURL: "/" }),
+      });
+      const signedIn = await partial.request("/api/me", {
+        headers: await partial.signInAs("me@example.com"),
+      });
+
+      expect(google.host).toBe("accounts.google.com");
+      expect(apple.status).toBe(404);
+      expect(signedIn.status).toBe(200);
+      // どの項目をどう直すかをログに出す
+      expect(JSON.stringify(logged.mock.calls)).toContain("APPLE_KEY_ID");
+    } finally {
+      await partial.dispose();
+    }
+  });
+});
+
 describe("Apple の鍵が読めない環境", () => {
   test("Apple のログインは出さず、Google のログインは止めない", async () => {
     const broken = await startAuthHarness("me@example.com", {

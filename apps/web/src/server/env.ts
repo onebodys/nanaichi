@@ -76,9 +76,13 @@ export type AppleSigningKey = Readonly<{
   privateKey: Sensitive<string>;
 }>;
 
-/** Sign in with Apple の設定。APPLE_* を1つも登録していなければ Apple のログインを出さない */
+/**
+ * Sign in with Apple の設定。APPLE_* を1つも登録していなければ Apple のログインを出さない。
+ * 足りない・形が違うときも Apple のログインだけを出さず、Google のログインとセッションは止めない（auth.ts）
+ */
 export type AppleSignIn =
   | Readonly<{ kind: "Unconfigured" }>
+  | Readonly<{ kind: "Misconfigured"; error: ValidationError }>
   | Readonly<{ kind: "Configured"; key: AppleSigningKey }>;
 
 /** 認証まわりで必要な設定とバインディング。境界で検証済みの値だけを持つ。 */
@@ -94,30 +98,30 @@ export type AuthConfig = Readonly<{
 const parseAuthEnv = schemaResult(AuthEnvSchema);
 const parseAppleEnv = schemaResult(AppleEnvSchema);
 
-const appleUnconfigured: AppleSignIn = { kind: "Unconfigured" };
-
 /**
- * 1つもなければ Apple なし。1つでもあれば4つとも検証し、足りなければ設定の誤りとして扱う。
- * 足りないまま Apple のログインだけを黙って消すと、どの secret を入れ忘れたかにたどり着けない
+ * 1つもなければ Apple なし。1つでもあれば4つとも検証し、足りない・形が違えば、どの項目かを持って
+ * `Misconfigured` にする。ほかの secret と違って認証の設定全体を誤りにはしない。Apple を選んでいない人の
+ * Google のログインや、ログイン済みのセッションまで止めることになるため
  */
 export const parseAppleSignIn = (
   env: Readonly<Pick<Env, (typeof APPLE_ENV_KEYS)[number]>>,
-): Result.Result<AppleSignIn, ValidationError> => {
+): AppleSignIn => {
   if (APPLE_ENV_KEYS.every((key) => (env[key] ?? "") === "")) {
-    return Result.succeed(appleUnconfigured);
+    return { kind: "Unconfigured" };
   }
-  return Result.pipe(
-    parseAppleEnv(env),
-    Result.map((parsed): AppleSignIn => ({
-      kind: "Configured",
-      key: {
-        clientId: parsed.APPLE_CLIENT_ID,
-        teamId: parsed.APPLE_TEAM_ID,
-        keyId: parsed.APPLE_KEY_ID,
-        privateKey: parsed.APPLE_PRIVATE_KEY,
-      },
-    })),
-  );
+  const parsed = parseAppleEnv(env);
+  if (Result.isFailure(parsed)) {
+    return { kind: "Misconfigured", error: parsed.error };
+  }
+  return {
+    kind: "Configured",
+    key: {
+      clientId: parsed.value.APPLE_CLIENT_ID,
+      teamId: parsed.value.APPLE_TEAM_ID,
+      keyId: parsed.value.APPLE_KEY_ID,
+      privateKey: parsed.value.APPLE_PRIVATE_KEY,
+    },
+  };
 };
 
 /**
@@ -126,18 +130,19 @@ export const parseAppleSignIn = (
  */
 export const parseAuthConfig = (env: Env): Result.Result<AuthConfig, ValidationError> =>
   Result.pipe(
-    Result.do(),
-    Result.bind("parsed", () => parseAuthEnv(env)),
-    Result.bind("apple", () => parseAppleSignIn(env)),
-    Result.map(({ parsed, apple }) => ({
+    parseAuthEnv(env),
+    Result.map((parsed) => ({
       secret: parsed.BETTER_AUTH_SECRET,
       googleClientId: parsed.GOOGLE_CLIENT_ID,
       googleClientSecret: parsed.GOOGLE_CLIENT_SECRET,
-      apple,
+      apple: parseAppleSignIn(env),
       allowlist: parsed.ALLOWED_EMAILS,
       database: env.DB,
     })),
   );
+
+const APPLE_HOW_TO_FIX =
+  "APPLE_* の4つを docs/SETUP.md の「Sign in with Apple」の手順でそろえて登録し直す（Apple を使わないなら4つとも消す）";
 
 /**
  * 項目ごとに、設定されていなかったときに何をすればよいか。
@@ -146,9 +151,6 @@ export const parseAuthConfig = (env: Env): Result.Result<AuthConfig, ValidationE
  * 本番で 500 が出たときに原因へたどり着けない。値そのものは出せないので、
  * 代わりに直し方を出す。
  */
-const APPLE_HOW_TO_FIX =
-  "APPLE_* の4つを docs/SETUP.md の「Sign in with Apple」の手順でそろえて登録する（Apple を使わないなら4つとも消す）";
-
 const HOW_TO_FIX: Readonly<Record<string, string>> = {
   BETTER_AUTH_SECRET: "32文字以上を `pnpm cf secret put BETTER_AUTH_SECRET` で登録する",
   GOOGLE_CLIENT_ID: "`pnpm cf secret put GOOGLE_CLIENT_ID` で登録する",

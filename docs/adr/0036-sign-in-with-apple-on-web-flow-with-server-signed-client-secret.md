@@ -18,7 +18,7 @@ Apple の client secret は、Sign in with Apple のキー（.p8）で署名し�
 - secret は `APPLE_CLIENT_ID`（Services ID）・`APPLE_TEAM_ID`・`APPLE_KEY_ID`・`APPLE_PRIVATE_KEY`（.p8 の中身）の4つ。入れ方は docs/SETUP.md。
 - Better Auth の、ログイン先の設定を非同期の関数で渡す形を使い、インスタンスを作るたびに（リクエストごとに、`auth-context.ts`）関数の中で JWT を作る（`apple-client-secret.ts`）。期限は 10 分。`iss` はチーム ID、`sub` は Services ID、`aud` は `https://appleid.apple.com`、ヘッダの `kid` は Key ID。
 - 4つとも無ければ Apple のログインを出さない（ローカルの開発サーバー・PR のプレビュー・テスト）。Google とテスト用のログインは今までどおり動く。
-- 1つでもあれば4つとも検証し、足りなければ設定の誤り（ほかの secret と同じく、どの項目をどう直すかを出して 500）にする。黙って Apple だけを消すと、どの secret を入れ忘れたかにたどり着けない。`secret put` を1つずつ打つと、そのあいだ設定が足りない版が出るので、手順は4つを1回で入れる `secret bulk` にする。
+- 1つでもあれば4つとも検証し、足りない・形が違えば Apple のログインだけを出さず、どの項目をどう直すかをログに出す（値は出さない）。ほかの secret のように認証の設定全体を誤り（500）にはしない。Apple を選んでいない人の Google のログインや、ログイン済みのセッション・Bearer まで止めることになるため。`secret put` を1つずつ打つと、そのあいだ Apple の設定が足りない版が出るので、手順は4つを1回で入れる `secret bulk` にする。
 - 鍵が読めずに JWT を作れないときは、Apple のログインだけを出さず、エラーをログに出す。Better Auth はインスタンスを作るときにすべてのログイン先の関数を待つので、ここで例外を投げると Google のログインも API もすべて止まる。
 - 出していないログイン先を選ばれたら、画面は「ログインを始められませんでした。」と出し、アプリの `start` は流れの cookie を置かずに `nanaichi://auth/callback?error=SIGN_IN_FAILED` へ戻す（ブラウザに 500 の画面を残さない）。
 
@@ -40,7 +40,7 @@ Apple はログインを終えると、`appleid.apple.com` のページから `/
 ## Consequences
 
 - 本物の Apple のログインは手元では試せない。Apple は戻り先に localhost や http を登録できない。テストは、Apple の画面とトークンのエンドポイント（Better Auth が `globalThis.fetch` で呼ぶ）だけを偽物にした結合テストで、フォームの POST から state の確かめ、ユーザーを作る・つなぐ、許可リスト、アプリのコードと引き換えまでを歩く（`fake-sign-in-providers.ts`、`apple-sign-in.test.ts`、`native-auth-apple.test.ts`）。偽の Apple は client secret の署名と `iss`・`sub`・`aud`・`kid` を確かめ、違えば本物と同じく `invalid_client` で断る。本物のログインは、オーナーが本番で確かめる。
-- JWT の署名を、Better Auth のインスタンスを作るリクエストごとに1回する（ES256 の署名1回で、D1 などの往復はない）。重くなれば、isolate の中で期限まで使い回す。
+- JWT の署名を、Better Auth のインスタンスを作るリクエストごとに1回する。Apple を使わないリクエスト（ログインしていない人の `/api/*` も含む）でもする。鍵の読み込みと ES256 の署名1回で、D1 などの往復はなく、手元の Node で1回あたり約 0.1 ms だった（2026-12-02）。重くなれば、isolate の中で期限まで使い回す。
 - Apple は、その人が初めてログインしたときだけ名前とメールアドレスを `user` として POST に載せる。Better Auth が GET に載せ替えるので、そのリダイレクトの URL のクエリに名前とメールアドレスが入り、Workers Logs（`observability`）に残りうる。Better Auth の作りに頼っているところなので、ここでは変えない。
 - Better Auth を上げて、POST を GET に載せ替える作りや state の置き方が変わると、Apple のログインのテストが落ちる。
 - アカウントを消すとき（#7）は、Apple のトークンの失効（Apple の `revoke`）も要る。App Store に出す前に #7 で扱う。
@@ -51,5 +51,5 @@ Apple はログインを終えると、`appleid.apple.com` のページから `/
 - **アプリは純正の Sign in with Apple（`ASAuthorizationAppleIDButton` と id_token）にする**: ブラウザの画面を挟まずに済むが、id_token を受けてセッションのトークンを渡す別の入口がサーバーに要り、ADR 0029 の流れと二本立てになる。Google と同じ流れにまとめる。
 - **作った client secret を secret に入れる**: サーバーで署名しなくて済むが、6 か月で切れて、オーナーが作り直して入れ直すことになる。
 - **作った client secret を isolate の中で使い回す**: リクエストごとの署名が減るが、状態を持つ。署名は軽いので、今は作り直す。
-- _*APPLE\_* が足りなければ Apple だけを黙って消す_*: 入れ忘れた secret に気づけない。4つとも無いときだけを「Apple なし」にする。
+- **`APPLE_*` が足りない・形が違えば、認証の設定全体を誤りにする**（ほかの secret と同じ）: 入れ忘れにはすぐ気づけるが、Apple を選んでいない人のログインやセッションまで 500 で止まる。Apple のログインだけを出さず、直し方をログに出す。
 - **Google と Apple を信頼するログイン先（`trustedProviders`）にしてつなぐ**: メールアドレスを確かめていなくてもつながってしまう。既定の、確かめ済みどうしだけをつなぐ形にする。

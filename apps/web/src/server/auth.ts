@@ -5,7 +5,12 @@ import { mcp } from "@better-auth/mcp";
 import { Allowlist } from "../domain/allowlist.ts";
 import { signAppleClientSecret } from "./apple-client-secret.ts";
 import { servesMcpOn } from "./base-url.ts";
-import type { AppleSignIn, AppleSigningKey, AuthConfig } from "./env.ts";
+import {
+  type AppleSignIn,
+  type AppleSigningKey,
+  type AuthConfig,
+  describeValidationError,
+} from "./env.ts";
 
 /**
  * 許可リストに無いメールアドレスのユーザーを作らせない（Issue #2 の完了条件）。
@@ -71,10 +76,19 @@ const appleProvider = (key: AppleSigningKey) => async () => {
   }
 };
 
-/** Apple の secret を登録していない環境（ローカル・PR のプレビュー・テスト）では、Apple のログインを出さない */
+/**
+ * Apple の secret を登録していない環境（ローカル・PR のプレビュー・テスト）では、Apple のログインを出さない。
+ * 足りない・形が違うときも Apple のログインだけを出さず、直し方をログに出す
+ */
 const appleProviderOf = (apple: AppleSignIn) => {
   switch (apple.kind) {
     case "Unconfigured":
+      return {};
+    case "Misconfigured":
+      // 値そのものは出さず、どの項目をどう直すかだけを出す
+      console.error("Apple のログインの設定が読み込めないので、Apple のログインを出さない", {
+        problem: describeValidationError(apple.error),
+      });
       return {};
     case "Configured":
       return { apple: appleProvider(apple.key) };
