@@ -167,3 +167,30 @@ export const exhaustRateLimit = async (
  */
 export const eventually = <T>(assertion: () => T | Promise<T>): Promise<T> =>
   vi.waitFor(assertion, { timeout: 10_000 });
+
+/**
+ * 同期の WebSocket に届いた同期メッセージ（文字列）を、届いた順にためる。`pong` はためない。
+ *
+ * `flush` は、それまでに UserDO がこの接続へ送った同期メッセージがすべて届くのを待つ。`ping` を送り、`pong` が
+ * 返るのを待つ。UserDO は要求に応える前に同期メッセージを送り（user-do.ts の `#execute`）、WebSocket は送った順に
+ * 届くので、`pong` より前に送られたものは `pong` より先に届いている。「届かない」ことを確かめるときも、
+ * 時間を区切って待たずにこの出来事を待つ（Issue #132）
+ */
+export const listenSync = (ws: WebSocket) => {
+  const received: Array<string> = [];
+  const waitingPongs: Array<() => void> = [];
+  ws.addEventListener("message", (event) => {
+    const data = typeof event.data === "string" ? event.data : "(binary)";
+    if (data === "pong") {
+      waitingPongs.shift()?.();
+      return;
+    }
+    received.push(data);
+  });
+  const flush = () =>
+    new Promise<void>((resolve) => {
+      waitingPongs.push(resolve);
+      ws.send("ping");
+    });
+  return { received, flush };
+};

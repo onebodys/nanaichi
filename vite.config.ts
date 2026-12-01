@@ -223,6 +223,18 @@ export default defineConfig({
         files: [`${web}/client/remote-backend.ts`],
         rules: { "no-restricted-globals": "off" },
       },
+      // テストは固定の時間を待たない（AGENTS.md §1、Issue #132）。テストの土台や E2E の部品も含める
+      {
+        files: [
+          "**/*.test.ts",
+          "**/*.test.tsx",
+          "apps/web/tests/**",
+          `${web}/testing/**`,
+          `${web}/server/*-test-harness.ts`,
+          `${web}/server/*-test-flow.ts`,
+        ],
+        rules: { "nanaichi/no-fixed-wait": "error" },
+      },
     ],
     // 警告が残っていると新しい警告に気づけないので、警告があれば vp check を落とす（Issue #125）
     options: { typeAware: true, typeCheck: true, denyWarnings: true },

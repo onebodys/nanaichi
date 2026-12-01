@@ -229,11 +229,81 @@ const noHiddenImport = defineRule({
   }),
 });
 
+/** 時間を区切って待つタイマー。`setTimeout` を待つ Promise も、`setInterval` で見に行く繰り返しもここで止める */
+const timers = ["setTimeout", "setInterval"];
+
+/** `setTimeout` を Promise にしたもの（`await setTimeout(50)`）を持つモジュール */
+const promisedTimers = new Set(["timers/promises", "node:timers/promises"]);
+
+const fixedWaitMessage = (what: string) =>
+  `テストは固定の時間を待たない。${what} を使わず、届いたこと・終わったことを待つか、時計を持たない偽物に替える（AGENTS.md §1）。どうしても要る行は、その行で抑制して理由を書く`;
+
+/**
+ * テストで固定の時間を待たない（Issue #132）。負荷の高いマシンでは待ち時間を超えて落ち、待ち時間を延ばしても直らない。
+ * 見るのは、グローバルの `setTimeout` / `setInterval`（呼び出しも参照も）、`timers/promises` の import、
+ * Workers の `scheduler.wait`、Playwright などの `waitForTimeout`。テストのファイルに効かせるかは vite.config.ts で決める
+ */
+const noFixedWait = defineRule({
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "テストで固定の時間を待たない（setTimeout / setInterval / timers/promises / scheduler.wait / waitForTimeout）",
+    },
+  },
+  create: (context) => {
+    const { sourceCode } = context;
+    const reportSource = (node: ESTree.Node, source: ESTree.Node) => {
+      if (source.type !== "Literal" || typeof source.value !== "string") return;
+      if (!promisedTimers.has(source.value)) return;
+      context.report({ node, message: fixedWaitMessage(source.value) });
+    };
+    return {
+      // 呼び出しだけでなく、`promisify(setTimeout)` のような参照も止める。宣言されていない名前の参照は
+      // グローバルのスコープの `through` に集まる。環境（env）がグローバルとして宣言しているときは、その変数の参照を見る
+      Program: (node) => {
+        const globalScope = sourceCode.getScope(node);
+        for (const name of timers) {
+          const declared = globalScope.set.get(name);
+          const references = [
+            ...globalScope.through.filter((reference) => reference.identifier.name === name),
+            ...(declared !== undefined && declared.defs.length === 0 ? declared.references : []),
+          ];
+          for (const { identifier } of references) {
+            // `ReturnType<typeof setTimeout>` のような型の位置は待たない
+            if (identifier.parent.type === "TSTypeQuery") continue;
+            context.report({ node: identifier, message: fixedWaitMessage(name) });
+          }
+        }
+      },
+      MemberExpression: (node) => {
+        const name = memberName(node);
+        if (name === "waitForTimeout") {
+          context.report({ node, message: fixedWaitMessage(name) });
+          return;
+        }
+        if (name === "wait" && isGlobal(node.object, "scheduler", sourceCode)) {
+          context.report({ node, message: fixedWaitMessage("scheduler.wait") });
+          return;
+        }
+        // `globalThis.setTimeout`。中の `globalThis` だけを見て、名前の参照としては数えない
+        const timer = timers.find((candidate) => candidate === name);
+        if (timer !== undefined && isGlobal(node, timer, sourceCode)) {
+          context.report({ node, message: fixedWaitMessage(timer) });
+        }
+      },
+      ImportDeclaration: (node) => reportSource(node, node.source),
+      ImportExpression: (node) => reportSource(node, node.source),
+    };
+  },
+});
+
 export default definePlugin({
   meta: { name: "nanaichi" },
   rules: {
     "no-impure-domain": noImpureDomain,
     "no-default-in-kind-switch": noDefaultInKindSwitch,
     "no-hidden-import": noHiddenImport,
+    "no-fixed-wait": noFixedWait,
   },
 });

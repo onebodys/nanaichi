@@ -222,3 +222,52 @@ tester.run("no-hidden-import", rule("no-hidden-import"), {
     reported('const load = () => import("better-" + "auth");', opaqueDynamicImport),
   ],
 });
+
+const fixedWait = (what: string) =>
+  new RegExp(`テストは固定の時間を待たない。${what.replaceAll(".", "\\.")} を使わず`);
+
+tester.run("no-fixed-wait", rule("no-fixed-wait"), {
+  valid: [
+    // 出来事を待つ
+    "await eventually(() => expect(received).toHaveLength(1));",
+    "await new Promise((resolve) => ws.addEventListener('message', resolve, { once: true }));",
+    "await new Promise((resolve) => requestIdleCallback(resolve));",
+    // 時計を持たない偽物の時間を進める
+    "vi.advanceTimersByTime(50);",
+    // ファイルの中で値として宣言したものはグローバルではない
+    "const setTimeout = (run: () => void) => run(); setTimeout(() => {});",
+    "const wait = (clock: { setTimeout: (run: () => void) => void }) => clock.setTimeout(() => {});",
+    "const scheduler = { wait: async () => {} }; await scheduler.wait(10);",
+    // 型の位置は待たない
+    "let timer: ReturnType<typeof setTimeout> | undefined;",
+    'import { setTimeout } from "./fake-timers.ts";',
+  ],
+  invalid: [
+    reported(
+      "const settle = () => new Promise((resolve) => setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported(
+      "await new Promise((resolve) => globalThis.setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported(
+      "await new Promise((resolve) => window.setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported("const poll = setInterval(check, 20);", fixedWait("setInterval")),
+    // 呼ばずに参照する
+    reported("const sleep = promisify(setTimeout);", fixedWait("setTimeout")),
+    reported(
+      'import { setTimeout } from "node:timers/promises";',
+      fixedWait("node:timers/promises"),
+    ),
+    reported('import { setTimeout } from "timers/promises";', fixedWait("timers/promises")),
+    reported(
+      'const { setTimeout } = await import("node:timers/promises");',
+      fixedWait("node:timers/promises"),
+    ),
+    reported("await scheduler.wait(50);", fixedWait("scheduler.wait")),
+    reported("await page.waitForTimeout(500);", fixedWait("waitForTimeout")),
+  ],
+});

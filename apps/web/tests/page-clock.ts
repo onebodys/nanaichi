@@ -17,16 +17,31 @@ export const installPageClock = () => {
     return;
   }
 
-  // 通信の途中かを数える
+  // 通信の途中か・同期の WebSocket が開いたかが変わるたびに、落ち着くのを待っているものへ知らせる
+  const waiting = new Set<() => void>();
+  const changed = () => {
+    for (const wake of waiting) {
+      wake();
+    }
+    waiting.clear();
+  };
+  const nextChange = () => new Promise<void>((resolve) => waiting.add(resolve));
+
+  // 通信の途中かを数える。画面は応答の本文を読み終えてから時刻を読む（ClockOffset.measure）ので、
+  // 本文が届き終わるまでを通信の途中とする。本文は写し（clone）で読み、画面が読む分には触らない
   let inFlight = 0;
   const realFetch = window.fetch.bind(window);
-  window.fetch = async (...args) => {
+  window.fetch = (...args) => {
     inFlight += 1;
-    try {
-      return await realFetch(...args);
-    } finally {
-      inFlight -= 1;
-    }
+    const response = realFetch(...args);
+    void response
+      .then((res) => res.clone().arrayBuffer())
+      .catch(() => undefined)
+      .finally(() => {
+        inFlight -= 1;
+        changed();
+      });
+    return response;
   };
 
   // 開いている同期の WebSocket を数える
@@ -38,6 +53,7 @@ export const installPageClock = () => {
       this.addEventListener("open", () => {
         opened = true;
         openSockets += 1;
+        changed();
       });
       this.addEventListener("close", () => {
         if (opened) {
@@ -53,18 +69,19 @@ export const installPageClock = () => {
   let shift = 0;
   Date.now = () => realNow() + shift;
 
+  /**
+   * 画面がやることを終えて手が空くのを待つ。繋がった画面は、開いた知らせを受けたその場で読み込みを始め、
+   * 届いた応答の後始末（時刻を読む・描画する）も手が空く前に終える
+   */
+  const idle = () => new Promise<void>((resolve) => requestIdleCallback(() => resolve()));
   const settled = (needsSocket: boolean) => (!needsSocket || openSockets > 0) && inFlight === 0;
   Object.assign(window, {
     __advanceClock: async (ms: number, needsSocket: boolean) => {
-      // 繋がった直後の読み込みが始まる余地を残すため、落ち着いた状態が少し続くのを待つ
-      let quietSince: number | undefined;
-      while (quietSince === undefined || realNow() - quietSince < 200) {
-        if (!settled(needsSocket)) {
-          quietSince = undefined;
-        } else if (quietSince === undefined) {
-          quietSince = realNow();
-        }
-        await new Promise((resolve) => setTimeout(resolve, 20));
+      // 時間を区切って見に行かず、通信か接続が変わるのを待って見直す（Issue #132）
+      await idle();
+      while (!settled(needsSocket)) {
+        await nextChange();
+        await idle();
       }
       shift += ms;
     },
