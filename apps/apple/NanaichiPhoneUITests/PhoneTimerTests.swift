@@ -61,6 +61,11 @@ final class PhoneTimerTests: XCTestCase {
             app.buttons["operation.Pause"], until: .appears(app.staticTexts["timer.paused"], failure: "一時停止にならない"),
             failsOn: timerError(app))
         attachScreenshot(named: "03-一時停止中")
+        // 一時停止中に開いた記入のシートも、止まっていることを示す
+        let paused = app.staticTexts["journal.paused"]
+        tap(app.buttons["toolbar.journal"], until: .appears(paused, failure: "記入のシートに一時停止中と出ない"))
+        waitFor(app, "journal.phase", toRead: "集中")
+        tap(app.buttons["journal.close"], until: .disappears(paused, failure: "記入のシートが閉じない"))
         tap(
             app.buttons["operation.Resume"], until: .disappears(app.staticTexts["timer.paused"], failure: "再開しない"),
             failsOn: timerError(app))
