@@ -18,8 +18,9 @@ import { describeIssuePaths } from "./validation-error.ts";
  * ネイティブアプリのログイン（ADR 0029）。PKCE（RFC 7636）の形で、トークンをカスタム URL スキームに載せない。
  *
  * 1. アプリが `ASWebAuthenticationSession` で `GET /api/native-auth/start?code_challenge=..&code_challenge_method=S256`
- *    を開く。challenge と、この流れの印（乱数）を署名つきの cookie に入れて、Google のログインへ送る
- * 2. Google のログインを終えると Better Auth がセッションを作り、`GET /api/native-auth/callback?flow=<印>` へ戻す。
+ *    を開く。challenge と、この流れの印（乱数）を署名つきの cookie に入れて、Google のログインへ送る。
+ *    `&provider=apple` なら Apple のログインへ送る（ADR 0036）
+ * 2. ログイン先でのログインを終えると Better Auth がセッションを作り、`GET /api/native-auth/callback?flow=<印>` へ戻す。
  *    印が cookie と同じで、この流れで作られたセッションにだけ使い捨てのコード（60 秒）を発行し、
  *    `nanaichi://auth/callback?code=..` へ戻す
  * 3. アプリが `POST /api/native-auth/token` に `code` と `code_verifier` を送り、セッションのトークンを受け取る
@@ -32,7 +33,7 @@ const CALLBACK_PATH = "/api/native-auth/callback";
 const FLOW_COOKIE = "nanaichi_native_sign_in";
 /** 流れの cookie の署名の鍵を、セッションのトークンの署名と分けるための用途の名前 */
 const FLOW_COOKIE_KEY_PURPOSE = "nanaichi:native-sign-in-flow:v1";
-/** Google のログインを終えるまでの猶予 */
+/** ログイン先でのログインを終えるまでの猶予 */
 const FLOW_MAX_AGE_SECONDS = 600;
 /** コードの期限。アプリはリダイレクトを受けたらすぐ引き換える */
 const CODE_TTL_MS = 60_000;
@@ -40,10 +41,16 @@ const CODE_TTL_MS = 60_000;
 /** S256 の challenge は SHA-256 の 32 バイトを base64url（パディングなし）にした 43 文字。流れの印も同じ形 */
 const Base64Url32BytesSchema = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 
+/** アプリが選べるログイン先。Better Auth の socialProviders の名前（auth.ts） */
+const SignInProviderSchema = v.picklist(["google", "apple"]);
+type SignInProvider = v.InferOutput<typeof SignInProviderSchema>;
+
 const StartQuerySchema = v.object({
   code_challenge: Base64Url32BytesSchema,
   // plain は challenge がそのまま verifier になり、横取りしたコードと合わせて引き換えられてしまうので受けない
   code_challenge_method: v.literal("S256"),
+  // Apple を選べるようになる前のアプリは付けずに来るので、無ければ Google
+  provider: v.optional(SignInProviderSchema, "google"),
 });
 
 /**
@@ -143,18 +150,29 @@ const flowCookieOptions = (c: Context<AppEnv>): CookieOptions => ({
   path: "/api/native-auth",
   httpOnly: true,
   secure: new URL(c.req.url).protocol === "https:",
-  // Google から戻るトップレベルの遷移でも送られるよう Lax にする（Better Auth の state の cookie と同じ）
+  // ログイン先から戻るトップレベルの遷移でも送られるよう Lax にする（Better Auth の state の cookie と同じ）。
+  // Apple から戻るフォームの POST には載らないが、Better Auth がそのあと GET でリダイレクトし直すので、
+  // callback に来るときには載る
   sameSite: "Lax",
   maxAge: FLOW_MAX_AGE_SECONDS,
 });
 
-const startSignIn = async (c: Context<AppEnv>, flow: SignInFlow) => {
+/**
+ * そのログイン先を、このサーバーで使えるか。Apple は secret を登録し、client secret を作れたときだけ Better Auth に
+ * 載る（auth.ts の `appleProviderOf`）。載っていないログイン先を渡すと例外になり、アプリのブラウザに 500 の画面が残る
+ */
+const isAvailable = async (c: Context<AppEnv>, provider: SignInProvider): Promise<boolean> =>
+  (await authFor(c).$context).socialProviders.some(({ id }) => id === provider);
+
+const startSignIn = async (c: Context<AppEnv>, provider: SignInProvider, flow: SignInFlow) => {
   // callbackURL は Better Auth が OAuth の state としてサーバー側（D1 の verification）に預け、この流れの
-  // Google のログインを終えたときにだけそこへ戻す。画面のログインから戻るリダイレクトには `?flow=` が付かない。
-  // 失敗したときの戻り先にはコードを発行しないので、印を付けない
+  // ログイン先でのログインを終えたときにだけそこへ戻す。画面のログインから戻るリダイレクトには `?flow=` が付かない。
+  // 失敗したときの戻り先にはコードを発行しないので、印を付けない。
+  // Apple はフォームの POST で `/api/auth/callback/apple` に戻し、Better Auth はそれを同じ URL への GET に
+  // リダイレクトし直してから state を確かめる。そのあとは Google と同じく、預けた callbackURL へ戻す（ADR 0036）
   const { headers, response } = await authFor(c).api.signInSocial({
     body: {
-      provider: "google",
+      provider,
       callbackURL: `${CALLBACK_PATH}?${new URLSearchParams({ flow: flow.nonce }).toString()}`,
       errorCallbackURL: CALLBACK_PATH,
     },
@@ -162,9 +180,9 @@ const startSignIn = async (c: Context<AppEnv>, flow: SignInFlow) => {
     returnHeaders: true,
   });
   if (response.url === undefined) {
-    throw new Error("Google のログインの URL が返ってこなかった");
+    throw new Error("ログイン先のログインの URL が返ってこなかった");
   }
-  // Better Auth の state の cookie。Google から戻ったときに、同じブラウザで始めたことを確かめる
+  // Better Auth の state の cookie。ログイン先から戻ったときに、同じブラウザで始めたことを確かめる
   for (const cookie of headers.getSetCookie()) {
     c.header("Set-Cookie", cookie, { append: true });
   }
@@ -210,7 +228,7 @@ const ensureAllowed =
       : Result.fail({ kind: "EmailNotAllowed" });
 
 /**
- * Better Auth が、この流れの Google のログインを終えて戻したリダイレクトであること。
+ * Better Auth が、この流れのログイン先でのログインを終えて戻したリダイレクトであること。
  *
  * cookie があるだけでは足りない。スキームを横取りしたアプリは、自分の challenge で `start` を開かせて cookie を
  * 置いておき、ユーザーが画面で普通にログインしたあとでブラウザを callback へ送れば、そのセッションにコードを
@@ -225,11 +243,11 @@ const ensureSameFlow = (
     : Result.fail(signInFailed);
 
 /**
- * セッションが、この流れの Google のログインで作られたものであること。
+ * セッションが、この流れのログイン先でのログインで作られたものであること。
  *
  * ブラウザに前からある画面のセッションには発行しない。そうしないと、ログイン済みのブラウザで
  * 別のアプリが用意した challenge の `start` を開かされただけで、そのアプリにトークンが渡る。
- * この流れで作ったセッションなら、Google の画面でアカウントを選ぶ操作を必ず挟む。
+ * この流れで作ったセッションなら、ログイン先の画面でアカウントを選ぶかログインする操作を必ず挟む。
  */
 const ensureSignedInDuring = (
   flow: SignInFlow,
@@ -369,7 +387,13 @@ export const nativeAuthRoutes = new Hono<AppEnv>()
         400,
       );
     }
-    return startSignIn(c, {
+    const { provider } = query.value;
+    if (!(await isAvailable(c, provider))) {
+      // コードは発行しないので、流れの cookie も置かずにアプリへ戻す
+      console.warn("このサーバーでは使えないログイン先が選ばれた", { provider });
+      return c.redirect(appCallbackURL(Result.fail(signInFailed)));
+    }
+    return startSignIn(c, provider, {
       codeChallenge: query.value.code_challenge,
       nonce: newRandom(),
       startedAt: Date.now(),

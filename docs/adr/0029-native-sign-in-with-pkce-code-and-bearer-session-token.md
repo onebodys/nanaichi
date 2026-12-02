@@ -55,7 +55,13 @@ Google に登録するリダイレクト URI は変わらない。Google から�
 - トークンを `set-auth-token` で受け取る `bearer` の使い方（Better Auth の文書の例）はできない。トークンが欲しいクライアントは、この流れを通る。
 - トークンの署名は better-call の cookie の署名と同じ形で、`native-auth-routes.ts` が自分で付けている。better-auth を上げて形が変われば、引き換えたトークンで API を呼ぶテストが落ちる。
 - PKCE が防ぐのは、ほかのアプリがコードを横取りすることまで。`nanaichi://` を登録した悪意のあるアプリが自分の verifier で流れを始め、その画面で利用者が Google のアカウントを選べば、そのアプリがトークンを得る。カスタム URL スキームの代わりに、https の callback（`ASWebAuthenticationSession.Callback.https` と Associated Domains）にすれば防げる。Associated Domains には Apple Developer Program の登録が要るので、App Store に出すとき（ADR 0028）に切り替える。
-- Sign in with Apple を足すとき（ADR 0028）も、`start` で選ぶプロバイダを増やすだけで、コードと引き換えの流れはそのまま使える。
+- Sign in with Apple を足すとき（ADR 0028）も、`start` で選ぶプロバイダを増やすだけで、コードと引き換えの流れはそのまま使える。ADR 0036 で足した（下の追記）。
+
+## 追記: ログイン先を選べるようにした（ADR 0036、Issue #131）
+
+- `start` は `provider` で Google か Apple を選べる（`GET /api/native-auth/start?code_challenge=..&code_challenge_method=S256&provider=apple`）。無ければ Google、知らない値は 400。そのサーバーで出していないログイン先（Apple の secret がない環境）なら、流れの cookie を置かずに `nanaichi://auth/callback?error=SIGN_IN_FAILED` へ戻す。
+- Apple はログインを終えると、`appleid.apple.com` のページから `/api/auth/callback/apple` へフォームを POST して戻る。この POST には流れの cookie も Better Auth の state の cookie も載らない（SameSite=Lax）が、Better Auth は同じ URL への GET にリダイレクトし直してから state を確かめ、state に預けた callbackURL（`?flow=` の印つき）へ戻す。callback に来るのはトップレベルの GET なので流れの cookie が載り、上の確かめ（cookie、印、`start` のあとのセッション、許可リスト）がそのまま効く。結合テスト（`native-auth-apple.test.ts`）で、Apple からの戻りを `start` を開いていないブラウザに送り込んでもコードを渡さないこと、`start` のあとに同じブラウザで画面から Apple でログインしても印がないのでコードを渡さないことを確かめる。
+- 上の「Google の画面でアカウントを選ぶ操作を必ず挟む」は、Apple では Apple のログインの画面でサインインする操作にあたる。アプリは `prefersEphemeralWebBrowserSession` なので、Apple のログインも毎回求められる。
 
 ## Considered Options
 

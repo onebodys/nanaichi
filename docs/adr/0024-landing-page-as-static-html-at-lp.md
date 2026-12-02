@@ -5,7 +5,7 @@ nanaichi の LP（Issue #90）を、アプリと同じ Worker の静的な HTML 
 - LP は `apps/web/lp.html` を Vite の2つ目の入口にした、素の HTML・CSS と小さな TypeScript（`src/client/landing/`）。React もアプリの JS も読み込まない。Vite の `environments.client.build.rollupOptions.input` に足す（Worker の環境に足すと Worker のビルドが HTML を読もうとして失敗する）。
 - `/lp` は Workers Static Assets の `html_handling` の既定で `lp.html` を返す。Worker は通らない。
 - LP のいちばん上で、タイマーをその場で試せる。サーバーには何も送らず、アプリと同じドメイン（`Session`・`JournalEntry`・`deriveTimerState`）でページの中だけで動かす（`client/landing/demo-session.ts`）。時計を実時間の60倍で進めて1ラウンドを29分ではなく29秒で見せることもできる。
-- LP にはベータ版であることと、いまできること・これからのこと（Web・PWA・端末間の同期は使える、iPhone・Apple Watch・Mac のアプリはこれから。ADR 0015）を出す。
+- LP にはベータ版であることと、いまできること・これからのこと（Web・PWA・端末間の同期は使える、iPhone・Apple Watch・Mac のアプリはこれから。ADR 0015）を出す。Mac のアプリは凍結中なので、これからのことから外した（ADR 0035）。
 - 一般向けに公開するまでは `noindex` にする。
 
 ## Consequences

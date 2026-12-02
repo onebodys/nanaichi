@@ -128,6 +128,19 @@ const setTaskSetting = async (screen: Screen, setting: "Enabled" | "Disabled") =
   await screen.getByRole("button", { name: "タイマーに戻る" }).tap();
 };
 
+/** ログインしていないブラウザで、ログイン画面（Apple と Google のボタン、ADR 0036）を撮る */
+describe("ログイン画面のスクリーンショット", () => {
+  for (const viewport of VIEWPORTS) {
+    test(`${viewport.label}の幅で、ログイン画面を撮る`, async ({ app, browser, screen }) => {
+      await browser.setViewport({ width: viewport.width, height: viewport.height });
+      await app.open("/login");
+      // この端末の記録を確かめ終えるまで、ボタンは押せない
+      await expect(screen.getByRole("button", { name: "Appleでサインイン" })).toBeEnabled();
+      await capture(app, browser, viewport, "00-ログイン");
+    });
+  }
+});
+
 /**
  * 主な画面を PC の幅とスマホの幅で撮る（docs/E2E.md「スクリーンショットを残す」）。
  * オーナーが手元で動かさずに画面を見られるよう、CI が artifact に載せる。

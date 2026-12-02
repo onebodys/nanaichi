@@ -34,6 +34,12 @@ private func base64URL(_ data: Data) -> String {
         .replacingOccurrences(of: "=", with: "")
 }
 
+/// ログイン先。ログインの入口の `provider` に載せる（ADR 0036）
+public enum SignInProvider: String, Hashable, Sendable {
+    case apple
+    case google
+}
+
 /// ログインを終えたブラウザがアプリに戻すコード。60 秒のうちに1回だけ引き換えられる
 public struct SignInCode: Hashable, Sendable {
     /// ログや `dump` に出さないよう包む。送るときだけ `unwrap()` で取り出す
@@ -59,7 +65,7 @@ public enum SignInCallback: Hashable, Sendable {
 /// ネイティブアプリのログイン（ADR 0029）。ブラウザを開くこと（`ASWebAuthenticationSession`）は画面に任せ、
 /// その前後のURLとトークンの引き換えをここで行う。
 ///
-/// 1. `PKCE.random()` を作り、`startURL(_:)` を `ASWebAuthenticationSession` で開く（`callbackScheme` で戻り、
+/// 1. `PKCE.random()` を作り、`startURL(_:provider:)` を `ASWebAuthenticationSession` で開く（`callbackScheme` で戻り、
 ///    `prefersEphemeralWebBrowserSession = true`）
 /// 2. 戻ってきた URL を `callback(_:)` で読む
 /// 3. コードなら `exchange(_:pkce:)` でトークンに引き換える。`rejected(.invalidGrant)` なら、
@@ -77,11 +83,13 @@ public struct NativeSignIn: Sendable {
         self.session = session
     }
 
-    /// ログインの入口（`GET /api/native-auth/start`）
-    public func startURL(_ pkce: PKCE) -> URL {
+    /// ログインの入口（`GET /api/native-auth/start`）。`provider` のログインの画面へ送られる
+    public func startURL(_ pkce: PKCE, provider: SignInProvider) -> URL {
         AccountServer.url(
             server, path: ["native-auth", "start"],
-            query: [("code_challenge", pkce.challenge), ("code_challenge_method", "S256")])
+            query: [
+                ("code_challenge", pkce.challenge), ("code_challenge_method", "S256"), ("provider", provider.rawValue),
+            ])
     }
 
     /// `nanaichi://auth/callback?code=…` か `?error=…` を読む。ログインの戻り先でない URL なら nil。
