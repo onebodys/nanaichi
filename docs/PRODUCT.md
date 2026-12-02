@@ -27,7 +27,7 @@
 
 - 最終ゴールは iPhone + Apple Watch のネイティブアプリだが、最初からネイティブは厳しい。
 - まず**将来ネイティブが使うバックエンド API + Web 画面**を作り、自分でドッグフーディングする。
-- ネイティブは Apple の端末（iPhone・Apple Watch・Mac）だけを Swift・SwiftUI で作る。Windows・Linux・Android は当面 PWA で受ける（ADR 0015）。
+- ネイティブは Apple の端末（iPhone・Apple Watch・Mac）だけを Swift・SwiftUI で作る。Windows・Linux・Android は当面 PWA で受ける（ADR 0015）。Mac のアプリは当面凍結していて、Mac でも Web（PWA）を使ってもらう（ADR 0035）。
 
 ## MVP の仕様
 
@@ -105,7 +105,7 @@
 ### LP
 
 - `/lp` に、アプリの価値とおおよその使い方がわかる LP を出す（Issue #90、ADR 0024）。ベータ版のあいだ `/` はアプリのままにし（ログインしていなければ、この端末の記録でタイマーが動く。ADR 0019）、一般向けに公開するときに LP を `/` に移す
-- LP にはベータ版であることと、いまできること（Web・PWA・端末間の同期）とこれから（iPhone・Apple Watch・Mac のアプリ）を出す
+- LP にはベータ版であることと、いまできること（Web・PWA・端末間の同期）とこれから（iPhone・Apple Watch のアプリ）を出す。Mac のアプリは凍結中なので出さない（ADR 0035）
 - LP にはログインへの導線を置かない。ドッグフーディングの参加者はオーナーが個別に案内する
 - LP のいちばん上で、タイマーを1セット試せる（60倍速で1ラウンドを見ることもできる）。試した記入はどこにも送らない
 - 一般向けに公開するまでは検索エンジンに載せない（`noindex`）
@@ -152,7 +152,7 @@ Obsidian と手元のポモドーロタイマーをやめて、**nanaichi だけ
 
 ## 長期ゴール（スコープ外だが設計上想定しておく）
 
-- **iPhone + Apple Watch ネイティブアプリ**（Bluebird のような出来の良いタイマー体験を踏襲）。Swift・SwiftUI で作る。Mac（メニューバー常駐）を先に作り、iPhone + Watch は同じ Swift Package の上にそのあと作る（ADR 0015、ADR 0028）
+- **iPhone + Apple Watch ネイティブアプリ**（Bluebird のような出来の良いタイマー体験を踏襲）。Swift・SwiftUI で作る。Mac（メニューバー常駐）を先に作り、iPhone + Watch は同じ Swift Package の上にそのあと作った（ADR 0015、ADR 0028）。Mac のアプリは当面凍結し、機能を足さずにビルドできることだけを確かめる。Mac では Web（PWA）を使ってもらい、iPhone + Watch を磨く（2026-12-01、ADR 0035）
   - ドメインは TS と Swift の2つで持ち、TS のテストケースを書き出したゴールデンケースを両方で通して、同じ振る舞いをすることを確かめる
   - デザインは OS 間で揃えず、それぞれのプラットフォームの流儀に合わせる
   - Watch の振動、フェーズの切り替わりのローカル通知、Live Activity などネイティブでしか得られない知らせ方を使う
