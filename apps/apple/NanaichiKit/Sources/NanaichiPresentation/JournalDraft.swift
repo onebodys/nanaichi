@@ -102,13 +102,13 @@ public struct JournalDraft: Hashable, Sendable {
 
     /// 入力欄の本文
     public var body: String {
-        // 空にしたら、送れなかった記入を戻した本文はもう入っていない
-        didSet { if body.isEmpty { holdsReturnedText = false } }
+        // 空白と改行だけにしたら（送れない）、送れなかった記入を戻した本文はもう入っていない
+        didSet { if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { holdsReturnedText = false } }
     }
     var origin: Origin
     public private(set) var unsent: [UnsentEntry]
     /// 入力欄に、送れなかった記入の本文が入っている（送れずに戻ったものか、帯から戻したもの）。
-    /// 書き足したり書き換えたりしても、送るか入力欄を空にするまで続く
+    /// 書き足したり書き換えたりしても、送るか入力欄を空（空白と改行だけ）にするまで続く
     private(set) var holdsReturnedText: Bool
 
     public init() {

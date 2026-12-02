@@ -327,3 +327,13 @@ func typedAfterClearingReturnedIsNotUnsent() {
     draft.body = "C"
     #expect(!draft.hasUnsent)
 }
+
+@Test("入力欄に戻った本文を空白と改行だけにすると、送れないので送れなかった記入として数えない")
+func whitespaceOnlyReturnedIsNotUnsent() {
+    let ids = Ids()
+    var draft = JournalDraft()
+    let a = writeAndSubmit(&draft, "A", ids)
+    draft.failed(a, in: s1)
+    draft.body = " \n "
+    #expect(!draft.hasUnsent)
+}
