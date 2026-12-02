@@ -55,9 +55,17 @@ jobs:
               if ! echo "$files" | grep -qE '(^apps/apple/|^fixtures/golden/|^\.github/workflows/)'; then
                 apple=false
               fi
-              # iPhone のアプリの E2E（iphone-e2e）は、apps/apple/ が変わったときだけ走らせる（Issue #75）
+              # iPhone のアプリの E2E（iphone-e2e）は、apps/apple/ か、e2e の道具（e2e・@e2e-dev/mobile）の版が
+              # 変わったときだけ走らせる（Issue #75）。版は pnpm-workspace.yaml と pnpm-lock.yaml の差分の行で見る。
+              # 差分が大きすぎて GitHub が返さないときは、変わったかもしれないので走らせる
               if ! echo "$files" | grep -qE '^apps/apple/'; then
                 iphone_e2e=false
+                if echo "$files" | grep -qxE 'pnpm-workspace\.yaml|pnpm-lock\.yaml'; then
+                  patches=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[] | select(.filename == "pnpm-workspace.yaml" or .filename == "pnpm-lock.yaml") | if .patch == null then "+missing-patch" else .patch end')
+                  if echo "$patches" | grep -qE "^[+-].*(missing-patch|@e2e-dev/mobile|[ '\"/]e2e[@\":])"; then
+                    iphone_e2e=true
+                  fi
+                fi
               fi
             fi
           fi
@@ -70,6 +78,10 @@ jobs:
               pull_request/labeled) [ "$ADDED_LABEL" = ui-test ] && ui=true ;;
               pull_request/*) [ "$HAS_UI_LABEL" = true ] && ui=true ;;
             esac
+          fi
+          # iPhone のアプリの E2E は PR でだけ走らせる（main への push では走らせない、docs/E2E.md）
+          if [ "$EVENT" != pull_request ]; then
+            iphone_e2e=false
           fi
           # ラベルを付けただけの実行では、push のときに走らせたテストを繰り返さない
           if [ "$ACTION" = labeled ]; then
@@ -299,11 +311,16 @@ jobs:
           path: apps/apple/e2e/.e2e/
           include-hidden-files: true
           retention-days: 14
+      # 1枚も撮る前に落ちたときは、一覧を作らず、PR のコメントも空の一覧で書き換えない
+      - id: shots
+        if: ${{ !cancelled() }}
+        run: |
+          if ls apps/apple/e2e/.e2e/screenshots/*.png >/dev/null 2>&1; then echo "taken=true" >> "$GITHUB_OUTPUT"; fi
       # 一覧の HTML は Web の E2E と同じスクリプトで作る
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.shots.outputs.taken == 'true' }}
         run: node apps/web/scripts/screenshot-gallery.ts apps/apple/e2e/.e2e/screenshots apps/apple/e2e/.e2e/screenshots-iphone-e2e.html "nanaichi の iPhone アプリの画面（e2e）"
       - id: screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.shots.outputs.taken == 'true' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           path: apps/apple/e2e/.e2e/screenshots-iphone-e2e.html

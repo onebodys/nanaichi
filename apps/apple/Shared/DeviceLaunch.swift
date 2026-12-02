@@ -87,8 +87,17 @@ struct DeviceLaunch {
         /// `-NANAICHI_TIME_SCALE 8` の形に渡す（e2e がアプリを開く agent-device は引数しか渡せない）。両方を重ね、引数を優先する
         var debugLaunchEnvironment: [String: String] {
             var values = environment
-            for (name, value) in zip(arguments, arguments.dropFirst()) where name.hasPrefix("-NANAICHI_") {
-                values[String(name.dropFirst())] = value
+            // 名前と値の組を読んだら2つ進める（値が `-NANAICHI_` で始まっても、次の名前として読まない）。値のない名前は読まない
+            var index = arguments.startIndex
+            while index < arguments.endIndex {
+                let name = arguments[index]
+                let next = arguments.index(after: index)
+                if name.hasPrefix("-NANAICHI_"), next < arguments.endIndex {
+                    values[String(name.dropFirst())] = arguments[next]
+                    index = arguments.index(after: next)
+                } else {
+                    index = next
+                }
             }
             return values
         }
