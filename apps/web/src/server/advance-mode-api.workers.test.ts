@@ -6,6 +6,7 @@ import { SessionSnapshotJsonSchema } from "../domain/session.ts";
 import { SyncMessageJsonSchema } from "../domain/sync-message.ts";
 import {
   eventually,
+  listenSync,
   prepareDatabase,
   request,
   resetStorage,
@@ -81,11 +82,7 @@ const connect = async () => {
   }
   ws.accept();
   opened.push(ws);
-  const received: Array<string> = [];
-  ws.addEventListener("message", (event) => {
-    received.push(typeof event.data === "string" ? event.data : "(binary)");
-  });
-  return received;
+  return listenSync(ws);
 };
 
 describe("ログインしていないとき", () => {
@@ -187,7 +184,7 @@ describe("手動の切り替わりのあるセッション", () => {
 
   test("セッション中に変えると、新しい進め方と新しいスナップショットを同期で配る", async () => {
     await start();
-    const received = await connect();
+    const { received } = await connect();
     passTo(minutes(3));
 
     await putMode(MANUAL_FOCUS_TO_JOURNAL);
@@ -212,10 +209,10 @@ describe("手動の切り替わりのあるセッション", () => {
   });
 
   test("同じ進め方を送っても何も記録せず、同期も送らない", async () => {
-    const received = await connect();
+    const { received, flush } = await connect();
 
     const res = await putMode(ALL_AUTO);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await flush();
 
     expect(res.status).toBe(200);
     expect(received).toEqual([]);

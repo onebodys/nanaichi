@@ -1,6 +1,14 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  type MockInstance,
+  test,
+  vi,
+} from "vite-plus/test";
 import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import { schemaResult } from "../domain/schema-result.ts";
@@ -19,6 +27,7 @@ import {
 } from "../domain/task.ts";
 import {
   eventually,
+  listenSync,
   prepareDatabase,
   request,
   resetStorage,
@@ -45,6 +54,8 @@ afterEach(async () => {
   for (const ws of opened.splice(0)) {
     ws.close();
   }
+  startedWork?.mockRestore();
+  startedWork = undefined;
   vi.useRealTimers();
   await resetStorage();
 });
@@ -84,7 +95,7 @@ const newTask = async (title: string): Promise<string> => {
 
 const tasksNow = async () => v.parse(TaskListJsonSchema, await (await listTasks()).json()).tasks;
 
-/** 同期の WebSocket を開き、届いた文字列を順にためる */
+/** 同期の WebSocket を開き、届いた同期メッセージを順にためる */
 const connect = async () => {
   const res = await request("/api/ws", {
     headers: { cookie: cookie(), upgrade: "websocket", origin: ORIGIN },
@@ -95,11 +106,7 @@ const connect = async () => {
   }
   ws.accept();
   opened.push(ws);
-  const received: Array<string> = [];
-  ws.addEventListener("message", (event) => {
-    received.push(typeof event.data === "string" ? event.data : "(binary)");
-  });
-  return received;
+  return listenSync(ws);
 };
 const decode = (data: string | undefined) =>
   schemaResult(SyncMessageJsonSchema)(JSON.parse(data ?? "null"));
@@ -123,8 +130,30 @@ const replaceJudge = async (answer: (title: string) => number) => {
   return calls;
 };
 
+/** UserDO が `ctx.waitUntil` に渡した仕事。判断モデルを差し替えるときに見張り始める */
+let startedWork: MockInstance<DurableObjectState["waitUntil"]> | undefined;
+
+/** 判断モデルを差し替え、記入のあとに UserDO が始めるジャーナルからの完了を見張る */
 const replaceJudgeWith = (judge: JudgeCompletedTasks) =>
-  runInDurableObject(env.USER_DO.getByName(userId), (instance) => instance.replaceTaskJudge(judge));
+  runInDurableObject(env.USER_DO.getByName(userId), (instance, state) => {
+    instance.replaceTaskJudge(judge);
+    startedWork ??= vi.spyOn(state, "waitUntil");
+  });
+
+/**
+ * 判断モデルを差し替えてから書いた `written` 件の記入について、UserDO が始めたジャーナルからの完了が
+ * すべて終わるのを待つ。判断モデルを呼ばないこと・呼び直さないことを確かめるときも、時間を区切って待たずに
+ * この出来事を待つ（Issue #132）
+ */
+const completionsFinished = async (written = 1) => {
+  if (startedWork === undefined) {
+    throw new Error("先に replaceJudge で判断モデルを差し替える");
+  }
+  const works = startedWork.mock.calls.map(([work]) => work);
+  // 見張れていない仕事があると、それを待たずに通ってしまうので、書いた記入の数だけ始まったことも確かめる
+  expect(works).toHaveLength(written);
+  await Promise.all(works);
+};
 
 const sqlOf = <T>(read: (sql: SqlStorage) => T) =>
   runInDurableObject(env.USER_DO.getByName(userId), (_, state) => read(state.storage.sql));
@@ -140,8 +169,6 @@ const fillDecisionRuns = (count: number, decidedAt: number) =>
       );
     }
   });
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 describe("ログインしていないとき", () => {
   test.each([
@@ -257,7 +284,7 @@ describe("タスクを変える", () => {
   });
 
   test("タスクの操作は、開いている画面へ同期メッセージで届く", async () => {
-    const received = await connect();
+    const { received } = await connect();
     const id = await newTask("README の更新");
     await completeTask(id);
     await deleteTask(id);
@@ -280,7 +307,7 @@ describe("ToDo の設定", () => {
   });
 
   test("有効にすると読み直しても有効で、開いている画面へ同期メッセージで届く", async () => {
-    const received = await connect();
+    const { received } = await connect();
 
     const res = await enableTasks();
 
@@ -295,15 +322,14 @@ describe("ToDo の設定", () => {
   });
 
   test("有効にしてから無効に戻せる。いまと同じ設定にしても同期メッセージは送らない", async () => {
-    const received = await connect();
+    const { received, flush } = await connect();
 
     await enableTasks();
     await enableTasks();
     await putTaskSetting({ kind: "Disabled" });
 
     expect(await taskSettingNow()).toEqual({ kind: "Disabled" });
-    await eventually(() => expect(received).toHaveLength(2));
-    await settle();
+    await flush();
     expect(received).toHaveLength(2);
   });
 
@@ -333,7 +359,7 @@ describe("ToDo の設定", () => {
     const calls = await replaceJudge(() => 0.99);
 
     const res = await writeEntry("ログイン画面のバグ修正が完了した");
-    await settle();
+    await completionsFinished();
 
     expect(res.status).toBe(200);
     expect(calls).toEqual([]);
@@ -364,7 +390,7 @@ describe("ジャーナルからの完了", () => {
   test("確率が 0.95 の判断なら、タスクが完了になり、完了にした記入と確率が残り、画面へ知らせる", async () => {
     const id = await newTask("ログイン画面のバグ修正");
     const calls = await replaceJudge(() => 0.95);
-    const received = await connect();
+    const { received } = await connect();
     const entryId = crypto.randomUUID();
 
     await writeEntry("ログイン画面のバグ修正が完了した、次は README の更新に取り掛かる", entryId);
@@ -456,7 +482,7 @@ describe("ジャーナルからの完了", () => {
     const calls = await replaceJudge(() => 0.99);
 
     const res = await writeEntry("何かをやり終えた");
-    await settle();
+    await completionsFinished();
 
     expect(res.status).toBe(200);
     expect(calls).toEqual([]);
@@ -471,7 +497,7 @@ describe("ジャーナルからの完了", () => {
     await fillDecisionRuns(DAILY_DECISION_LIMIT, STARTED_AT - 60_000);
 
     const res = await writeEntry("ログイン画面のバグ修正が完了した");
-    await settle();
+    await completionsFinished();
 
     expect(res.status).toBe(200);
     expect(calls).toEqual([]);
@@ -507,7 +533,7 @@ describe("ジャーナルからの完了", () => {
     await writeEntry("ログイン画面のバグ修正が完了した", entryId);
     await eventually(() => expect(calls).toHaveLength(1));
     await writeEntry("ログイン画面のバグ修正が完了した", entryId);
-    await settle();
+    await completionsFinished(2);
 
     expect(calls).toHaveLength(1);
   });

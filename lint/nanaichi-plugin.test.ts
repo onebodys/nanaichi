@@ -54,6 +54,7 @@ tester.run("no-impure-domain", rule("no-impure-domain"), {
     reported("const id = () => globalThis.crypto.randomUUID();", randomUUID),
     reported("const id = () => self.crypto.randomUUID();", randomUUID),
     reported("const now = () => window.Date.now();", dateNow),
+    reported("const now = () => global.Date.now();", dateNow),
     // 文字列のキー
     reported('const now = () => Date["now"]();', dateNow),
     reported("const now = () => Date[`now`]();", dateNow),
@@ -220,5 +221,127 @@ tester.run("no-hidden-import", rule("no-hidden-import"), {
     reported("const load = () => import(`better-auth`);", opaqueDynamicImport),
     reported("const load = (name: string) => import(name);", opaqueDynamicImport),
     reported('const load = () => import("better-" + "auth");', opaqueDynamicImport),
+  ],
+});
+
+const fixedWait = (what: string) =>
+  new RegExp(`テストは固定の時間を待たない。${what.replaceAll(".", "\\.")} を使わず`);
+
+tester.run("no-fixed-wait", rule("no-fixed-wait"), {
+  valid: [
+    // 出来事を待つ
+    "await eventually(() => expect(received).toHaveLength(1));",
+    "await new Promise((resolve) => ws.addEventListener('message', resolve, { once: true }));",
+    "await new Promise((resolve) => requestIdleCallback(resolve));",
+    // 時計を持たない偽物の時間を進める
+    "vi.advanceTimersByTime(50);",
+    // ファイルの中で値として宣言したものはグローバルではない
+    "const setTimeout = (run: () => void) => run(); setTimeout(() => {});",
+    "const wait = (clock: { setTimeout: (run: () => void) => void }) => clock.setTimeout(() => {});",
+    "const scheduler = { wait: async () => {} }; await scheduler.wait(10);",
+    "const globalThis = { setTimeout: (run: () => void) => run() }; globalThis.setTimeout(() => {});",
+    "const window = { scheduler: { wait: async () => {} } }; await window.scheduler.wait(10);",
+    "const global = { setTimeout: () => {} }; const { setTimeout } = global;",
+    // 型の位置は待たない
+    "let timer: ReturnType<typeof setTimeout> | undefined;",
+    "type Promised = typeof setTimeout.__promisify__;",
+    'import type { TimerOptions } from "node:timers/promises";',
+    'import { type TimerOptions } from "node:timers/promises";',
+    'import type { setTimeout } from "node:timers";',
+    'import { setTimeout } from "./fake-timers.ts";',
+    'import { setImmediate } from "node:timers";',
+    // 引数で受け取った時計から取り出すのはよい
+    "const wait = (clock: { setTimeout: () => void }) => { const { setTimeout } = clock; };",
+    "const { setTimeout } = clock;",
+  ],
+  invalid: [
+    reported(
+      "const settle = () => new Promise((resolve) => setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported(
+      "await new Promise((resolve) => globalThis.setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported(
+      "await new Promise((resolve) => window.setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported("const poll = setInterval(check, 20);", fixedWait("setInterval")),
+    // 呼ばずに参照する
+    reported("const sleep = promisify(setTimeout);", fixedWait("setTimeout")),
+    reported(
+      'import { setTimeout } from "node:timers/promises";',
+      fixedWait("node:timers/promises"),
+    ),
+    reported('import { setTimeout } from "timers/promises";', fixedWait("timers/promises")),
+    reported(
+      'const { setTimeout } = await import("node:timers/promises");',
+      fixedWait("node:timers/promises"),
+    ),
+    // node:timers から取り出す
+    reported('import { setTimeout } from "node:timers";', fixedWait("setTimeout")),
+    reported('import { setInterval as poll } from "timers";', fixedWait("setInterval")),
+    reported('import * as timers from "node:timers";', fixedWait("node:timers")),
+    reported('import timers from "timers";', fixedWait("timers")),
+    reported('const timers = await import("node:timers");', fixedWait("node:timers")),
+    // 分割代入でグローバルから取り出す
+    reported("const { setTimeout: sleep } = globalThis;", fixedWait("setTimeout")),
+    reported("const { setInterval } = window;", fixedWait("setInterval")),
+    reported("let sleep; ({ setTimeout: sleep } = self);", fixedWait("setTimeout")),
+    reported(
+      "const wait = ({ setTimeout: sleep } = globalThis) => sleep;",
+      fixedWait("setTimeout"),
+    ),
+    reported("await scheduler.wait(50);", fixedWait("scheduler.wait")),
+    reported("await globalThis.scheduler.wait(50);", fixedWait("scheduler.wait")),
+    reported("const { wait } = scheduler;", fixedWait("scheduler.wait")),
+    reported("const { wait: sleep } = globalThis.scheduler;", fixedWait("scheduler.wait")),
+    reported("await page.waitForTimeout(500);", fixedWait("waitForTimeout")),
+    reported("await page?.waitForTimeout(500);", fixedWait("waitForTimeout")),
+    // Node の global、文字列のキー、オプショナルチェーン
+    reported(
+      "await new Promise((resolve) => global.setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported("const { setTimeout } = global;", fixedWait("setTimeout")),
+    reported(
+      'await new Promise((resolve) => globalThis["setTimeout"](resolve, 50));',
+      fixedWait("setTimeout"),
+    ),
+    reported(
+      "await new Promise((resolve) => globalThis?.setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    // 式のないテンプレートリテラルの動的 import
+    reported(
+      "const { setTimeout } = await import(`node:timers/promises`);",
+      fixedWait("node:timers/promises"),
+    ),
+    // 型だけの宣言は、グローバルの値を隠さない
+    reported(
+      "type setTimeout = number; await new Promise((resolve) => setTimeout(resolve, 50));",
+      fixedWait("setTimeout"),
+    ),
+    reported(
+      'import type { setTimeout } from "./x.ts"; await new Promise((resolve) => setTimeout(resolve, 50));',
+      fixedWait("setTimeout"),
+    ),
+  ],
+});
+
+/** 環境（env）がグローバルとして宣言しているタイマー。宣言（defs）を持たない変数の参照になる */
+const testerWithGlobals = new RuleTester({
+  languageOptions: {
+    parserOptions: { lang: "ts" },
+    globals: { setTimeout: "readonly", setInterval: "readonly" },
+  },
+});
+
+testerWithGlobals.run("no-fixed-wait（環境がグローバルを宣言している）", rule("no-fixed-wait"), {
+  valid: ["const setTimeout = (run: () => void) => run(); setTimeout(() => {});"],
+  invalid: [
+    reported("await new Promise((resolve) => setTimeout(resolve, 50));", fixedWait("setTimeout")),
+    reported("const poll = setInterval(check, 20);", fixedWait("setInterval")),
   ],
 });
