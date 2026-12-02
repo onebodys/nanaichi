@@ -44,66 +44,61 @@ struct HomeView: View {
     }
 }
 
-/// ホームに重ねるシート。シートは1つずつしか出せないので、どれを出すかを `PhoneRootView` の1か所で決める（Issue #121）
-private enum PhoneSheet: Hashable, Identifiable {
-    case account
-    case journal
-    /// ログインした直後の、この端末の記録を取り込むかの確かめ。アカウントの画面を閉じたあとも残っていれば出す
-    case importPrompt
+/// 出しているシートと、出したときの記録先の画面の状態。出してから閉じ終えるまで同じものを使い、記録先が替わっても
+/// 前の記録先の記入を次の記録先の入力欄に出さない（前の記録先で出したシートは閉じる、`HomeSheets.recordStoreChanged`）
+private struct PresentedSheet: Identifiable {
+    let sheet: HomeSheet
+    let services: PhoneServices
+    let importer: ImportModel?
 
-    var id: Self { self }
+    var id: HomeSheet { sheet }
 }
 
 /// 記入のシートを自動で開いたジャーナルのフェーズ。セッションが違えば、同じラウンド・セットでも別のフェーズ
-private struct JournalPhaseKey: Hashable {
+private struct JournalPhaseKey: Hashable, Sendable {
     let session: SessionId
     let phase: Phase
 }
 
 /// 記録先が替わったら、ホームを作り直す（Web でページを読み込み直すのと同じ、ADR 0019）。前の記録先の画面の状態
 /// を次の記録先に持ち越さない（ジャーナル記入の本文は記録先ごとの `PhoneServices` が持ち、記入のシートは閉じる）。
-/// アカウントの画面と知らせは作り直さずに出し続ける
+/// アカウントの画面と知らせは作り直さずに出し続ける。
+///
+/// ホームに重ねるシート（アカウントの画面・記入のシート・取り込むかの確かめ）は1つずつしか出せないので、どれをいつ出すかは
+/// `HomeSheets` が決め、ここは画面の出来事を伝えて、決めたシートを出すだけにする（Issue #121）
 struct PhoneRootView: View {
     let model: PhoneModel
-    /// 人が開いたか、ジャーナルのフェーズに入って開くシート
-    @State private var requested: PhoneSheet?
-    /// 出しているシート。出し始めてから閉じ終わる（`onDismiss`）まで。閉じていく途中に次のシートを出そうとすると
-    /// 出せずに残ることがあるので、閉じ終わるまでほかのシートを出さない
-    @State private var onScreen: PhoneSheet?
-    /// 記入のシートを最後に自動で開いた（開いていた）ジャーナルのフェーズ。同じフェーズの間は、閉じても開き直さない
-    @State private var autoOpenedJournal: JournalPhaseKey?
+    @State private var sheets = HomeSheets<JournalPhaseKey>()
+    /// `sheets` が出しているシート（閉じている途中も）。出したときに作り、閉じ終えたら捨てる
+    @State private var presented: PresentedSheet?
     @Environment(\.scenePhase) private var scenePhase
 
     private var services: PhoneServices { model.services }
 
     var body: some View {
         HomeView(
-            timer: services.timer, composer: services.composer, openAccount: { requested = .account },
-            openJournal: { requested = .journal }
+            timer: services.timer, composer: services.composer, openAccount: { update { $0.request(.account, $1) } },
+            openJournal: { update { $0.request(.journal, $1) } }
         )
         .id(ObjectIdentifier(services))
-        .sheet(item: shownSheet, onDismiss: sheetDismissed) { sheet in
-            Group {
-                switch sheet {
-                case .account: AccountScreen(model: model)
-                case .journal: JournalSheet(timer: services.timer, composer: services.composer)
-                case .importPrompt:
-                    if let importer = model.importer { ImportSheet(importer: importer) }
-                }
+        .sheet(item: shownSheet, onDismiss: sheetDismissed) { presented in
+            switch presented.sheet {
+            case .account: AccountScreen(model: model)
+            case .journal: JournalSheet(timer: presented.services.timer, composer: presented.services.composer)
+            case .importPrompt:
+                if let importer = presented.importer { ImportSheet(importer: importer) }
             }
-            .onAppear { onScreen = sheet }
         }
-        .onChange(of: journalPhaseKey, initial: true) { openJournalIfDue() }
-        .onChange(of: scenePhase) { openJournalIfDue() }
-        // 記録先が替わったら、前の記録先の記入のシートを閉じる
+        .onChange(of: context, initial: true) { update { $0.refresh($1) } }
         .onChange(of: ObjectIdentifier(services)) {
-            if requested == .journal { requested = nil }
+            // 閉じるのは前の記録先で出したシートだけ。いまの記録先で出したばかりのものは閉じない
+            guard let presented, presented.services !== services else { return }
+            update { sheets, _ in sheets.recordStoreChanged() }
         }
         .alert(
             "ログインが切れました",
             isPresented: Binding(
-                get: { requested == nil && onScreen == nil && model.signedOutByExpiry },
-                set: { model.signedOutByExpiry = $0 })
+                get: { sheets.isClear && model.signedOutByExpiry }, set: { model.signedOutByExpiry = $0 })
         ) {
             Button("OK") {}
         } message: {
@@ -111,27 +106,10 @@ struct PhoneRootView: View {
         }
     }
 
-    /// 出すシート。頼まれたものがなく、ほかのシートを閉じ終えていれば、取り込むかの確かめが残っていればそれを出す
-    /// （アカウントの画面からログインしたときは、アカウントの画面の中で確かめる）
-    private var shownSheet: Binding<PhoneSheet?> {
-        Binding(
-            get: {
-                let importDue = model.importer?.prompt != nil && (onScreen == nil || onScreen == .importPrompt)
-                return requested ?? (importDue ? .importPrompt : nil)
-            },
-            set: { sheet in
-                // 下にはらって閉じた。取り込むかの確かめなら、取り込んでいる途中でなければもう出さない
-                if sheet == nil, requested == nil, let importer = model.importer, !importer.isRunning {
-                    importer.prompting = false
-                }
-                requested = sheet
-            })
-    }
-
-    private func sheetDismissed() {
-        onScreen = nil
-        requested = nil
-        openJournalIfDue()
+    private var context: HomeSheetContext<JournalPhaseKey> {
+        HomeSheetContext(
+            journalPhase: journalPhaseKey, isActive: scenePhase == .active, importDue: model.importer?.prompt != nil,
+            alerting: model.signedOutByExpiry)
     }
 
     private var journalPhaseKey: JournalPhaseKey? {
@@ -141,19 +119,32 @@ struct PhoneRootView: View {
         return JournalPhaseKey(session: session, phase: phase)
     }
 
-    /// ジャーナルのフェーズに入ったら、すぐ書けるよう記入のシートを開く（Web で入力欄にカーソルを置くのに当たる）。
-    /// 開くのは同じフェーズで1回だけで、閉じても開き直さない（鉛筆のボタンからまた開ける）。アプリが前にいないときと、
-    /// ほかのシートを出しているあいだは待ち、前に戻ったときと閉じ終えたときに、まだそのフェーズにいれば開く
-    private func openJournalIfDue() {
-        guard let key = journalPhaseKey, key != autoOpenedJournal else { return }
-        if requested == .journal || onScreen == .journal {
-            // 人がもう開いている。閉じたあとに開き直さない
-            autoOpenedJournal = key
-            return
+    /// 出すシート。閉じている途中は出さない（`HomeSheets.shown`）
+    private var shownSheet: Binding<PresentedSheet?> {
+        Binding(
+            get: { sheets.shown == nil ? nil : presented },
+            set: { sheet in
+                guard sheet == nil else { return }
+                // 下にはらった・閉じるボタンで閉じ始めた。取り込むかの確かめなら、取り込んでいる途中でなければもう出さない
+                update { sheets, _ in
+                    if sheets.close() == .importPrompt, let importer = presented?.importer, !importer.isRunning {
+                        importer.prompting = false
+                    }
+                }
+            })
+    }
+
+    private func sheetDismissed() {
+        presented = nil
+        update { $0.dismissed($1) }
+    }
+
+    /// 出来事を `HomeSheets` に伝える。新しくシートを出したら、いまの記録先の画面の状態と組にする
+    private func update(_ change: (inout HomeSheets<JournalPhaseKey>, HomeSheetContext<JournalPhaseKey>) -> Void) {
+        change(&sheets, context)
+        if presented == nil, let sheet = sheets.shown {
+            presented = PresentedSheet(sheet: sheet, services: services, importer: model.importer)
         }
-        guard scenePhase == .active, requested == nil, onScreen == nil, model.importer?.prompt == nil else { return }
-        autoOpenedJournal = key
-        requested = .journal
     }
 }
 
