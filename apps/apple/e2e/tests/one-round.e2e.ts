@@ -67,8 +67,11 @@ test(
   async ({ app, device, screen }) => {
     const phase = screen.getByTestId("timer.phase");
     const position = screen.getByTestId("timer.position");
+    // 最初の起動は app.open() で済ませておく。準備のすぐあとの CI のシミュレーターでは、引数を付けた device.openApp での
+    // 最初の起動が操作の上限（30秒）を超えたり、ランナーの watchdog に当たったりした（#157）。最初を app.open() で開いて
+    // いた前の版では、これで落ちなかった
+    await app.open();
     const origin = Date.now();
-
     await launch(device, { origin, reset: true, appearance: "Light" });
     const start = screen.getByTestId("timer.start");
     await expect(start).toBeVisible({ timeout: 30_000 });
