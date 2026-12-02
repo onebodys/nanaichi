@@ -59,13 +59,29 @@ const acceptBearerToken = () => {
 export const APPLE_SIGN_IN_ORIGIN = "https://appleid.apple.com";
 
 /**
+ * Apple の初回登録で名前が来なかったときの表示名。
+ *
+ * Apple は名前をその Apple ID の初回認可時の form_post にしか送らず、利用者が画面で名前を消すこともできる。
+ * 名前が無いと Better Auth が `""` でユーザーを作り Web・iPhone の表示が空欄になるので、メールの `@` より前で補う
+ */
+const fallbackAppleNameOf = (email: string | undefined): string => {
+  const local = email?.split("@")[0]?.trim() ?? "";
+  return local !== "" ? local : "Apple";
+};
+
+/**
  * Apple のログイン（ADR 0036）。client secret は、Better Auth がインスタンスを作るときに呼ぶこの関数の中で
  * .p8 の鍵から作る（設定を非同期で作る形）。鍵を読めないなどで作れなくても、インスタンスを作れなくなって
  * Google のログインまで止まらないよう、Apple のログインだけを出さない
  */
 const appleProvider = (key: AppleSigningKey) => async () => {
   try {
-    return { clientId: key.clientId, clientSecret: await signAppleClientSecret(key, new Date()) };
+    return {
+      clientId: key.clientId,
+      clientSecret: await signAppleClientSecret(key, new Date()),
+      mapProfileToUser: (profile: { readonly name: string; readonly email?: string }) =>
+        profile.name.trim() === "" ? { name: fallbackAppleNameOf(profile.email) } : {},
+    };
   } catch (error) {
     // jose のエラーの文面に鍵が入ることはないが、念のため種類だけを出す
     console.error("Apple の client secret を作れないので、Apple のログインを出さない", {
@@ -120,8 +136,15 @@ export const createAuth = (config: AuthConfig, baseURL: string) =>
     database: config.database,
     secret: config.secret,
     // ホストはリクエストごとに base-url.ts が許可リストと突き合わせて決める。
+    // Apple の origin は、Apple が設定済みで `/api/auth/callback/apple` へのフォームの POST のときだけ信頼する。
+    // 静的配列で常時入れると、sign-out や callbackURL・MCP の動的クライアント登録にも Apple の origin が通ってしまう
     baseURL,
-    trustedOrigins: [baseURL, APPLE_SIGN_IN_ORIGIN],
+    trustedOrigins: (request) =>
+      config.apple.kind === "Configured" &&
+      request?.method === "POST" &&
+      new URL(request.url).pathname === "/api/auth/callback/apple"
+        ? [baseURL, APPLE_SIGN_IN_ORIGIN]
+        : [baseURL],
     // ログインは Google と Apple。メール+パスワードは使わない。
     emailAndPassword: { enabled: false },
     socialProviders: {

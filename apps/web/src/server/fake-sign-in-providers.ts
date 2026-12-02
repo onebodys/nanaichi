@@ -28,8 +28,17 @@ export type Provider = "google" | "apple";
 export type Identity = Readonly<{
   sub: string;
   email: string;
+  /** メールアドレスが確かめ済みか。省略時は Google なら `true`、Apple なら `"true"` */
+  emailVerified?: boolean | "true" | "false";
   /** Apple の「メールを非公開」を選んだ。メールアドレスは中継用のもの */
   privateEmail?: boolean;
+  /** Apple が初回認可の form_post にだけ載せる名前。省略時は `user` フィールドを送らない */
+  appleName?: Readonly<{ firstName?: string; lastName?: string }>;
+}>;
+
+type SignInAtOptions = Readonly<{
+  /** トークンを返す直前に待つフック。同時のコールバックの競合を再現するときに使う */
+  beforeTokenResponse?: () => Promise<void>;
 }>;
 
 export type FakeSignInProviders = Readonly<{
@@ -41,7 +50,17 @@ export type FakeSignInProviders = Readonly<{
    * ログイン先の画面で `identity` がログインし終え、ブラウザをこのサーバーへ戻すところ。
    * `authorizationURL` は、ログイン先へ送られたときの URL
    */
-  signInAt: (browser: Browser, authorizationURL: URL, identity: Identity) => Promise<URL>;
+  signInAt: (
+    browser: Browser,
+    authorizationURL: URL,
+    identity: Identity,
+    options?: SignInAtOptions,
+  ) => Promise<URL>;
+  /**
+   * ログイン先の画面でユーザーがキャンセルし、ブラウザをエラーつきで戻すところ。
+   * Apple は `error=user_cancelled_authorize` をフォームの POST で戻す
+   */
+  cancelAt: (browser: Browser, authorizationURL: URL, error?: string) => Promise<URL>;
 }>;
 
 /** リクエストを送る先（auth-test-harness.ts の `request`） */
@@ -154,6 +173,16 @@ export const openBrowser = (request: SendRequest): Browser => {
 
 const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
 
+const s256 = async (verifier: string): Promise<string> => {
+  const bytes = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)),
+  );
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+};
+
 /** Better Auth はトークンのエンドポイントから受けた id_token の署名を確かめずに読むので、署名は付けない */
 const idTokenOf = (provider: Provider, identity: Identity): string => {
   const now = seconds(new Date());
@@ -164,7 +193,7 @@ const idTokenOf = (provider: Provider, identity: Identity): string => {
         aud: GOOGLE_CLIENT_ID,
         sub: identity.sub,
         email: identity.email,
-        email_verified: true,
+        email_verified: identity.emailVerified ?? true,
         name: "Google の名前",
         iat: now,
         exp: now + 3600,
@@ -176,7 +205,7 @@ const idTokenOf = (provider: Provider, identity: Identity): string => {
         aud: APPLE_CLIENT_ID,
         sub: identity.sub,
         email: identity.email,
-        email_verified: "true",
+        email_verified: identity.emailVerified ?? "true",
         is_private_email: identity.privateEmail === true ? "true" : "false",
         iat: now,
         exp: now + 600,
@@ -186,13 +215,31 @@ const idTokenOf = (provider: Provider, identity: Identity): string => {
 
 const fail = (error: string) => Response.json({ error }, { status: 400 });
 
+type IssuedGrant = Readonly<{
+  provider: Provider;
+  identity: Identity;
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string | null;
+  beforeTokenResponse: (() => Promise<void>) | undefined;
+}>;
+
+const expectedClientIdOf = (provider: Provider): string => {
+  switch (provider) {
+    case "google":
+      return GOOGLE_CLIENT_ID;
+    case "apple":
+      return APPLE_CLIENT_ID;
+  }
+};
+
 /**
  * 偽の Google と Apple を用意し、`globalThis.fetch` のうちトークンのエンドポイントへのものだけを横取りする。
  * テストの `afterEach` で `vi.restoreAllMocks()` を呼んで戻す
  */
 export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
   const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
-  const issued = new Map<string, Readonly<{ provider: Provider; identity: Identity }>>();
+  const issued = new Map<string, IssuedGrant>();
 
   /**
    * Apple が受ける client secret か。Apple の文書（Creating a client secret）の形で、この鍵で署名してあるか。
@@ -214,7 +261,11 @@ export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
 
   const tokenEndpoint = async (provider: Provider, request: Request) => {
     const form = new URLSearchParams(await request.text());
+    const clientId = form.get("client_id") ?? "";
     const clientSecret = form.get("client_secret") ?? "";
+    if (clientId !== expectedClientIdOf(provider)) {
+      return fail("invalid_client");
+    }
     if (provider === "apple" && !(await isAppleClientSecret(clientSecret))) {
       return fail("invalid_client");
     }
@@ -222,9 +273,21 @@ export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
     const code = form.get("code") ?? "";
     const grant = issued.get(code);
     issued.delete(code);
-    if (grant === undefined || grant.provider !== provider) {
+    if (
+      grant === undefined ||
+      grant.provider !== provider ||
+      grant.clientId !== clientId ||
+      (form.get("redirect_uri") ?? "") !== grant.redirectUri
+    ) {
       return fail("invalid_grant");
     }
+    if (grant.codeChallenge !== null) {
+      const verifier = form.get("code_verifier") ?? "";
+      if (verifier === "" || (await s256(verifier)) !== grant.codeChallenge) {
+        return fail("invalid_grant");
+      }
+    }
+    await grant.beforeTokenResponse?.();
     return Response.json({
       access_token: `access-${code}`,
       token_type: "Bearer",
@@ -246,6 +309,9 @@ export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
     }
   });
 
+  const providerOf = (authorizationURL: URL): Provider =>
+    authorizationURL.origin === APPLE_SIGN_IN_ORIGIN ? "apple" : "google";
+
   return {
     appleBindings: {
       APPLE_CLIENT_ID,
@@ -253,25 +319,49 @@ export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
       APPLE_KEY_ID,
       APPLE_PRIVATE_KEY: await exportPKCS8(privateKey),
     },
-    signInAt: async (browser, authorizationURL, identity) => {
-      const provider: Provider =
-        authorizationURL.origin === APPLE_SIGN_IN_ORIGIN ? "apple" : "google";
+    signInAt: async (browser, authorizationURL, identity, options) => {
+      const provider = providerOf(authorizationURL);
       const code = `${provider}-code-${crypto.randomUUID()}`;
-      issued.set(code, { provider, identity });
+      const redirectUri = authorizationURL.searchParams.get("redirect_uri") ?? "";
+      issued.set(code, {
+        provider,
+        identity,
+        clientId: authorizationURL.searchParams.get("client_id") ?? "",
+        redirectUri,
+        codeChallenge: authorizationURL.searchParams.get("code_challenge"),
+        beforeTokenResponse: options?.beforeTokenResponse,
+      });
       const state = authorizationURL.searchParams.get("state") ?? "";
-      const redirectURI = new URL(authorizationURL.searchParams.get("redirect_uri") ?? "");
-      const callbackPath = redirectURI.pathname;
+      const callbackPath = new URL(redirectUri).pathname;
       switch (provider) {
         case "google":
           // Google はトップレベルの GET で戻す
           return browser.open(`${callbackPath}?${new URLSearchParams({ code, state }).toString()}`);
-        case "apple":
+        case "apple": {
           // Apple は自分のページからフォームを POST して戻す（`response_mode=form_post`）。
-          // 名前は、その人が初めてログインしたときだけ `user` に載る
+          // 名前は、その人が初めてログインしたときだけ `user` に載る（省略されることもある）
+          const fields: Record<string, string> = { code, state };
+          if (identity.appleName !== undefined) {
+            fields["user"] = JSON.stringify({ name: identity.appleName });
+          }
+          return browser.submitFormFrom(APPLE_SIGN_IN_ORIGIN, callbackPath, fields);
+        }
+      }
+    },
+    cancelAt: async (browser, authorizationURL, error) => {
+      const provider = providerOf(authorizationURL);
+      const state = authorizationURL.searchParams.get("state") ?? "";
+      const callbackPath = new URL(authorizationURL.searchParams.get("redirect_uri") ?? "")
+        .pathname;
+      switch (provider) {
+        case "google":
+          return browser.open(
+            `${callbackPath}?${new URLSearchParams({ error: error ?? "access_denied", state }).toString()}`,
+          );
+        case "apple":
           return browser.submitFormFrom(APPLE_SIGN_IN_ORIGIN, callbackPath, {
-            code,
+            error: error ?? "user_cancelled_authorize",
             state,
-            user: JSON.stringify({ name: { firstName: "Nana", lastName: "Ichi" } }),
           });
       }
     },

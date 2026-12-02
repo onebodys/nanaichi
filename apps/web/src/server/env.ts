@@ -53,13 +53,16 @@ const APPLE_ENV_KEYS = [
 const AppleIdentifierSchema = v.pipe(v.string(), v.regex(/^[A-Z0-9]{10}$/));
 
 const AppleEnvSchema = v.object({
-  APPLE_CLIENT_ID: v.pipe(v.string(), v.nonEmpty()),
+  // Services ID は空白を含まない（例: app.nanaichi.web）
+  APPLE_CLIENT_ID: v.pipe(v.string(), v.regex(/^\S+$/)),
   APPLE_TEAM_ID: AppleIdentifierSchema,
   APPLE_KEY_ID: AppleIdentifierSchema,
-  // 改行の位置は問わない（jose の importPKCS8 は前後の行と空白を除いて読む）
+  // jose の importPKCS8 は先頭が `-----BEGIN PRIVATE KEY-----` であることを厳密に求め、
+  // マーカーと空白以外の余計な文字を許さない。前後の空白・改行だけを除いたうえで形を確かめる
   APPLE_PRIVATE_KEY: v.pipe(
     v.string(),
-    v.regex(/-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----/),
+    v.trim(),
+    v.regex(/^-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----$/),
     v.transform(Sensitive.of),
   ),
 });

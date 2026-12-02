@@ -273,8 +273,9 @@ Web（`/login`）と iPhone のアプリに「Appleでサインイン」を出�
 
 1. **App ID で Sign in with Apple を有効にする**: Identifiers の `app.nanaichi.ios` を開き、Capabilities の「Sign In with Apple」にチェックを入れ、「Enable as a primary App ID」のまま保存する。
    アプリは純正の Apple のボタンを使わず、ブラウザの画面で Apple のログインを開くので、アプリの entitlements は変えない。この App ID は、下の Services ID とキーをまとめる「主の App ID」として使う
+   - Capability を変えて保存すると、既存の App Store 向けプロビジョニングプロファイル（`nanaichi App Store app.nanaichi.ios`）が **Invalid** になる。あとで TestFlight に上げる（6章の `sh scripts/testflight.sh`）前に、developer.apple.com の Profiles で Invalid になったそのプロファイルを消しておく（残したままだと同名のプロファイルを作ろうとして失敗する。ローカルの `~/Library/Developer/Xcode/UserData/Provisioning Profiles/` に古い `.mobileprovision` が残って書き出しで引っかかるときはそちらも消す）
 2. **Web 用の Services ID を作る**: Identifiers の「+」→「Services IDs」。Description は `nanaichi Web` など、Identifier は `app.nanaichi.web` などにする（**これが `APPLE_CLIENT_ID`**）。
-   作ったら開いて「Sign In with Apple」にチェックを入れ、「Configure」で次を登録して保存する
+   作ったら開いて「Sign In with Apple」にチェックを入れ、「Configure」で次を登録してモーダルを Save する。**戻った親画面でも「Continue」→「Save」を押す**（押さないと Return URL が保存されない）
    - Primary App ID: `app.nanaichi.ios`
    - Domains and Subdomains: `nanaichi.app`
    - Return URLs: `https://nanaichi.app/api/auth/callback/apple`（1文字でも違うと Apple の画面で `invalid_request` になる）
@@ -316,9 +317,10 @@ jq -n \
      nanaichi は先にその ID でつながったアカウントを探すので、メールを非公開にしても前のアカウントでログインしてしまう
 2. Web: `https://nanaichi.app/login` で「Appleでサインイン」を押す。Apple の画面で、Google のログインと同じメールアドレスの Apple アカウントでサインインし、メールは「共有」を選ぶ。
    ホームに戻り、Google でログインしていたときと同じ記録（スタッツ・タイムライン）が見えれば、同じアカウントにつながっている
-3. iPhone: この変更を入れたビルドを TestFlight で入れ（6章）、アカウントの画面で「Appleでサインイン」を押す。Apple のログインを終えるとアカウントの画面にメールアドレスが出て、Web と同じ記録が同期される
+3. iPhone: 手順 1 で Invalid になったプロファイルを developer.apple.com の Profiles で消してから、この変更を入れたビルドを TestFlight で入れ（6章）、アカウントの画面で「Appleでサインイン」を押す。Apple のログインを終えるとアカウントの画面にメールアドレスが出て、Web と同じ記録が同期される
 4. 失敗したら `pnpm cf tail` でログを見る
-   - Apple の画面に `invalid_request` などが出て先へ進めない: Services ID（`APPLE_CLIENT_ID`）と Return URL を確かめる
+   - Apple の画面に `invalid_request` などが出て先へ進めない: Services ID（`APPLE_CLIENT_ID`）と Return URL（親画面の Continue → Save まで終えたか）を確かめる
+   - Apple の画面のあとで「ログインできませんでした。」になり、ログに `Failed to parse state`（Web は `?error=state_mismatch`、iPhone は `SIGN_IN_FAILED`）がある: Apple からのフォームの POST → 302 → GET で Better Auth の state の cookie（`SameSite=Lax`、期限 5 分）が載らなかった。時間が空きすぎた・別のブラウザで戻った以外では、Safari / WebKit の実機や `ASWebAuthenticationSession` がリダイレクトの連なりで cookie を落とした可能性がある
    - Apple の画面のあとで「ログインできませんでした。」になり、ログに `Failed to validate authorization code` がある: Apple が client secret を断った。チーム ID・Key ID・Services ID と、キーの Primary App ID を確かめる
    - ログに `Apple の client secret を作れないので、Apple のログインを出さない` がある: `APPLE_PRIVATE_KEY` に .p8 の中身がそのまま入っていない。上のコマンドで入れ直す
    - ログに `Apple のログインの設定が読み込めないので、Apple のログインを出さない` がある: 4つのうち足りないか形が違うものがある（`problem` に項目が出る）。上のコマンドで4つを入れ直す

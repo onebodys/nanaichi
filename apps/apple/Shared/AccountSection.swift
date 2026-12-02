@@ -77,20 +77,20 @@ struct AccountSection<Services: RecordStoreServices>: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            VStack(spacing: 12) {
-                SignInWithAppleButton { Task { await model.signIn(.apple) } }
-                    .accessibilityIdentifier("account.signIn.apple")
-                Button { Task { await model.signIn(.google) } } label: {
-                    Text("Google でログイン")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.roundedRectangle(radius: 10))
-                // UI テストはこれまでの「ログインして同期」と同じ名前で、ログインのボタンを押す
-                .accessibilityIdentifier("account.signIn")
+            // Form の1行に Button を2つ並べると行タップと競合しうるので、ボタンごとに行を分ける
+            SignInWithAppleButton { Task { await model.signIn(.apple) } }
+                .accessibilityIdentifier("account.signIn.apple")
+                .listRowSeparator(.hidden, edges: .bottom)
+            Button { Task { await model.signIn(.google) } } label: {
+                Text("Google でログイン")
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .padding(.vertical, 4)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.roundedRectangle(radius: 10))
+            // UI テストはこれまでの「ログインして同期」と同じ名前で、ログインのボタンを押す
+            .accessibilityIdentifier("account.signIn")
+            .listRowSeparator(.hidden, edges: .top)
         #endif
     }
 }
@@ -121,6 +121,7 @@ struct AccountSection<Services: RecordStoreServices>: View {
             configuration.label
                 .foregroundStyle(dark ? Color.black : .white)
                 .background(dark ? Color.white : .black, in: .rect(cornerRadius: 10))
+                .contentShape(.rect(cornerRadius: 10))
                 .opacity(configuration.isPressed ? 0.7 : 1)
         }
     }

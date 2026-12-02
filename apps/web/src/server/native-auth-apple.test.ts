@@ -30,7 +30,15 @@ afterEach(async () => {
   await harness.dispose();
 });
 
-const me: Identity = { sub: "apple-me", email: "me@example.com" };
+const me: Identity = {
+  sub: "apple-me",
+  email: "me@example.com",
+  appleName: { firstName: "Nana", lastName: "Ichi" },
+};
+
+const MeUserSchema = v.object({
+  user: v.object({ id: v.string(), email: v.string() }),
+});
 
 /** アプリの `ASWebAuthenticationSession` が `start` を開き、Apple のログインの画面へ送られるまで */
 const openStart = (browser: Browser, challenge: string) =>
@@ -85,6 +93,51 @@ describe("アプリから Apple でログインする", () => {
     expect(await res.json()).toMatchObject({ user: { email: "me@example.com" } });
   });
 
+  test("Web で Google ログインしたアカウントに、iPhone から Apple で入ると Bearer の /api/me が同じ user.id を返す", async () => {
+    const web = openBrowser(harness.request);
+    const webStart = await web.fetchFromPage("/api/auth/sign-in/social", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "google", callbackURL: "/?from=login" }),
+    });
+    const { url: googleUrl } = v.parse(v.object({ url: v.string() }), await webStart.json());
+    await providers.signInAt(web, new URL(googleUrl), {
+      sub: "google-me",
+      email: "me@example.com",
+    });
+    const webMe = v.parse(
+      MeUserSchema,
+      await (await web.fetchFromPage("/api/me", { method: "GET" })).json(),
+    );
+
+    const { returned, verifier } = await signInWithApple(me);
+    const exchanged = await exchangeCode(
+      harness.request,
+      returned.searchParams.get("code") ?? "",
+      verifier,
+    );
+    const { token } = v.parse(NativeTokenJsonSchema, await exchanged.json());
+    const nativeMeRes = await harness.request("/api/me", { headers: bearer(token) });
+    const nativeMe = v.parse(MeUserSchema, await nativeMeRes.json());
+
+    expect(nativeMeRes.status).toBe(200);
+    expect(nativeMe.user.id).toBe(webMe.user.id);
+  });
+
+  test("Apple の画面でキャンセルすると、コードを渡さず SIGN_IN_FAILED を返し、流れの cookie も消す", async () => {
+    const browser = openBrowser(harness.request);
+    const url = await openStart(browser, (await newPkce()).challenge);
+
+    const returned = await providers.cancelAt(browser, url);
+
+    expect(`${returned.protocol}//${returned.host}${returned.pathname}`).toBe(
+      "nanaichi://auth/callback",
+    );
+    expect(returned.searchParams.get("error")).toBe("SIGN_IN_FAILED");
+    expect(returned.searchParams.has("code")).toBe(false);
+    expect(browser.cookieNames()).not.toContain("nanaichi_native_sign_in");
+  });
+
   test("許可リストに無いメールアドレスの Apple のアカウントには、コードを渡さず EMAIL_NOT_ALLOWED を返す", async () => {
     const { returned } = await signInWithApple({
       sub: "apple-outsider",
@@ -102,6 +155,47 @@ describe("アプリから Apple でログインする", () => {
     });
 
     expect(returned.searchParams.get("error")).toBe("EMAIL_NOT_ALLOWED");
+  });
+});
+
+describe("Apple の設定が足りない環境でのアプリからのログイン", () => {
+  test("provider=apple は流れの cookie を置かずに SIGN_IN_FAILED へ戻し、provider=google はエラーログを出さずに続けられる", async () => {
+    const { APPLE_KEY_ID: _, ...withoutKeyId } = providers.appleBindings;
+    const partial = await startAuthHarness("me@example.com", withoutKeyId);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const challenge = (await newPkce()).challenge;
+      const googleRes = await partial.request(
+        `/api/native-auth/start?${new URLSearchParams({
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          provider: "google",
+        }).toString()}`,
+        { redirect: "manual" },
+      );
+      expect(googleRes.status).toBe(302);
+      expect(new URL(googleRes.headers.get("location") ?? "").host).toBe("accounts.google.com");
+      expect(logged).not.toHaveBeenCalled();
+
+      const appleRes = await partial.request(
+        `/api/native-auth/start?${new URLSearchParams({
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          provider: "apple",
+        }).toString()}`,
+        { redirect: "manual" },
+      );
+      expect(appleRes.status).toBe(302);
+      expect(appleRes.headers.get("location")).toBe(
+        "nanaichi://auth/callback?error=SIGN_IN_FAILED",
+      );
+      expect(appleRes.headers.getSetCookie()).toEqual([]);
+      expect(JSON.stringify(logged.mock.calls)).toContain("APPLE_KEY_ID");
+      expect(warned).toHaveBeenCalled();
+    } finally {
+      await partial.dispose();
+    }
   });
 });
 

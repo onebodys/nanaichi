@@ -1,5 +1,7 @@
+import { exportPKCS8, generateKeyPair } from "jose";
 import { describe, expect, test } from "vite-plus/test";
 import type { ValidationError } from "../domain/schema-result.ts";
+import { signAppleClientSecret } from "./apple-client-secret.ts";
 import { describeIssuePaths } from "./validation-error.ts";
 import { type AppleSignIn, describeValidationError, parseAppleSignIn } from "./env.ts";
 
@@ -83,8 +85,37 @@ describe("Sign in with Apple の設定", () => {
       teamId: "TEAM123456",
       keyId: "KEY1234567",
     });
-    expect(parsed.key.privateKey.unwrap()).toBe(PRIVATE_KEY);
+    expect(parsed.key.privateKey.unwrap()).toBe(PRIVATE_KEY.trim());
     expect(JSON.stringify(parsed)).not.toContain("BEGIN PRIVATE KEY");
+  });
+
+  test("鍵の前後に改行や空白があっても取り除いて読み込み、署名に使える", async () => {
+    const { privateKey } = await generateKeyPair("ES256", { extractable: true });
+    const pem = await exportPKCS8(privateKey);
+    const parsed = parseAppleSignIn({ ...apple, APPLE_PRIVATE_KEY: `\n  ${pem}  \n` });
+
+    if (parsed.kind !== "Configured") {
+      throw new Error("前後の空白つきの鍵が Apple の設定にならなかった");
+    }
+    expect(parsed.key.privateKey.unwrap().startsWith("-----BEGIN PRIVATE KEY-----")).toBe(true);
+    await expect(signAppleClientSecret(parsed.key, new Date())).resolves.toMatch(
+      /^[^.]+\.[^.]+\.[^.]+$/,
+    );
+  });
+
+  test("鍵のマーカーの前後に余計な文字が混ざっていれば設定の誤りにする", () => {
+    const error = misconfiguredOf(
+      parseAppleSignIn({ ...apple, APPLE_PRIVATE_KEY: `prefix\n${PRIVATE_KEY}` }),
+    );
+
+    expect(describeIssuePaths(error)).toEqual(["APPLE_PRIVATE_KEY"]);
+  });
+
+  test("APPLE_CLIENT_ID に空白が混ざっていれば設定の誤りにする", () => {
+    for (const invalid of ["   ", " app.nanaichi.web ", "app nanaichi"]) {
+      const error = misconfiguredOf(parseAppleSignIn({ ...apple, APPLE_CLIENT_ID: invalid }));
+      expect(describeIssuePaths(error)).toEqual(["APPLE_CLIENT_ID"]);
+    }
   });
 
   test("1つでも足りなければ、Apple を黙って消さずに設定の誤りにして、足りない項目を示す", () => {
