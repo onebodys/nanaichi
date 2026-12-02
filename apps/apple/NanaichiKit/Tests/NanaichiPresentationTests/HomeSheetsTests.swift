@@ -136,6 +136,17 @@ func journalOpenedByHandIsNotReopened() {
     #expect(sheets.shown == nil)
 }
 
+@Test("人が開いた記入のシートを閉じている途中にジャーナルに入ったら、閉じ終えてから記入のシートを開く")
+func journalBeginningWhileClosingOpensAfterwards() {
+    var sheets = HomeSheets<String>()
+    sheets.request(.journal, context())
+    sheets.close()
+    sheets.refresh(context(journal: "S1・1"))
+    #expect(sheets.shown == nil)
+    sheets.dismissed(context(journal: "S1・1"))
+    #expect(sheets.shown == .journal)
+}
+
 @Test("取り込むかの確かめは記入のシートより先に出し、答えたら閉じ、閉じ終えてから記入のシートを開く")
 func importPromptComesFirst() {
     var sheets = HomeSheets<String>()

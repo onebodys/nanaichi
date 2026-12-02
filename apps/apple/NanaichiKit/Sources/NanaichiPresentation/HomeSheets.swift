@@ -103,8 +103,9 @@ public struct HomeSheets<JournalPhase: Hashable & Sendable>: Sendable {
         case .showing(.importPrompt) where !context.importDue:
             // 取り込むかの確かめに答えた（あとで・閉じる・取り込み終えた）
             close()
-        case .showing(.journal), .closing(.journal, _):
-            // 人が開いている記入のシートの間にジャーナルに入ったら、閉じたあとに開き直さない
+        case .showing(.journal):
+            // 人が開いている記入のシートの間にジャーナルに入ったら、閉じたあとに開き直さない。
+            // 閉じている途中に入ったフェーズは見ていないので、閉じ終えてから開く
             if let phase = context.journalPhase { autoOpenedJournal = phase }
         case .showing, .closing:
             break
