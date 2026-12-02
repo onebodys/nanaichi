@@ -26,8 +26,8 @@ enum RecordStore {
 /// アカウントの欄の様子
 enum AccountStatus {
     case signedOut
-    /// ブラウザでログインしている
-    case signingIn
+    /// ブラウザで、そのログイン先にログインしている
+    case signingIn(SignInProvider)
     case signedIn(Loadable<AccountUser>)
     case signingOut
 }
@@ -165,18 +165,18 @@ final class RecordStoreModel<Services: RecordStoreServices> {
 
     // MARK: - ログインとログアウト
 
-    /// ブラウザで Google にログインし、アカウントの記録先に替える。
+    /// ブラウザで `provider` にログインし、アカウントの記録先に替える。
     /// この端末の記録でセッションの途中なら、ログインに進ませない（ADR 0020、取り込むのは閉じたセッションだけ）
-    func signIn() async {
+    func signIn(_ provider: SignInProvider) async {
         guard case .device = recordStore, case .signedOut = account else { return }
         if let refusal = signInRefusal() {
             accountMessage = refusal
             return
         }
         accountMessage = nil
-        account = .signingIn
+        account = .signingIn(provider)
         let id = UUID()
-        let result = await accounts.signIn(expiryHandler(for: id))
+        let result = await accounts.signIn(provider, expiryHandler(for: id))
         switch result {
         case .signedIn(let signedIn):
             // ブラウザでログインしている間に、この端末でセッションを始めていることがある

@@ -14,6 +14,18 @@ const ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["EMAIL_NOT_ALLOWED", "このメールアドレスでは登録できません。"],
 ]);
 
+/** ログイン先。Better Auth の socialProviders の名前（server/auth.ts） */
+type SignInProvider = "apple" | "google";
+
+/**
+ * ログインのボタンを押したあと。ログイン先へ移るまでは両方のボタンを止める。
+ * 移る前に断られたら（Apple を設定していない開発サーバーなど）、押せる状態に戻して知らせる
+ */
+type SignInStart =
+  | Readonly<{ kind: "Ready" }>
+  | Readonly<{ kind: "Redirecting"; provider: SignInProvider }>
+  | Readonly<{ kind: "Failed" }>;
+
 type LoginPageProps = Readonly<{
   /** URL の `?error=`。Better Auth がログイン失敗時に付けて戻す */
   error: string | undefined;
@@ -38,22 +50,31 @@ const checkDeviceSession = async (): Promise<DeviceSessionCheck> => {
 };
 
 export const LoginPage = ({ error }: LoginPageProps) => {
-  const [isRedirecting, setIsRedirecting] = useState(false);
+  const [start, setStart] = useState<SignInStart>({ kind: "Ready" });
   const [deviceSession, setDeviceSession] = useState<DeviceSessionCheck>({ kind: "Checking" });
   useEffect(() => {
     void checkDeviceSession().then(setDeviceSession);
   }, []);
   const errorMessage =
-    error === undefined ? undefined : (ERROR_MESSAGES.get(error) ?? "ログインできませんでした。");
+    start.kind === "Failed"
+      ? "ログインを始められませんでした。"
+      : error === undefined
+        ? undefined
+        : (ERROR_MESSAGES.get(error) ?? "ログインできませんでした。");
+  const disabled = start.kind === "Redirecting" || deviceSession.kind === "Checking";
 
-  const signInWithGoogle = async () => {
-    setIsRedirecting(true);
-    await authClient.signIn.social({
-      provider: "google",
+  const signInWith = async (provider: SignInProvider) => {
+    setStart({ kind: "Redirecting", provider });
+    const { error: refused } = await authClient.signIn.social({
+      provider,
       // ログインした直後だとホーム画面に知らせ、この端末の記録を取り込むかを尋ねる（ADR 0020）
       callbackURL: "/?from=login",
       errorCallbackURL: "/login",
     });
+    // 始められたときはログイン先へページが移るので、ここには戻らない
+    if (refused !== null) {
+      setStart({ kind: "Failed" });
+    }
   };
 
   return (
@@ -84,14 +105,30 @@ export const LoginPage = ({ error }: LoginPageProps) => {
           </div>
         ) : (
           <div className="flex w-full flex-col gap-3 rounded-2xl border bg-card p-5 shadow-xs">
+            {/*
+              Sign in with Apple のボタンの指針（Human Interface Guidelines）に合わせる。黒地に白（ダークでは白地に黒）、
+              ロゴと文言は同じ色、文言は Apple が決めた日本語。ほかのログインのボタンより目立たなくしないよう、上に置く
+            */}
             <button
               type="button"
-              onClick={signInWithGoogle}
-              disabled={isRedirecting || deviceSession.kind === "Checking"}
+              onClick={() => void signInWith("apple")}
+              disabled={disabled}
+              className="flex h-12 items-center justify-center gap-1.5 rounded-xl bg-black text-[15px] font-medium text-white transition outline-none hover:bg-black/85 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-white/85"
+            >
+              <AppleLogo />
+              Appleでサインイン
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void signInWith("google")}
+              disabled={disabled}
               className="flex h-12 items-center justify-center gap-3 rounded-xl border bg-background text-[15px] font-medium transition outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
             >
               <GoogleIcon />
-              {isRedirecting ? "Google へ移動しています…" : "Google でログイン"}
+              {start.kind === "Redirecting" && start.provider === "google"
+                ? "Google へ移動しています…"
+                : "Google でログイン"}
             </button>
 
             {errorMessage !== undefined && (
@@ -138,6 +175,13 @@ const PhaseLegend = ({ className, label }: Readonly<{ className: string; label: 
   </span>
 );
 
+/** Apple のロゴ。文言と同じ色にする（Sign in with Apple のボタンの指針） */
+const AppleLogo = () => (
+  <svg aria-hidden width="16" height="19" viewBox="0 0 814 1000" fill="currentColor">
+    <path d="M788.1 340.9c-5.8 4.5-108.2 62.2-108.2 190.5 0 148.4 130.3 200.9 134.2 202.2-.6 3.2-20.7 71.9-68.7 141.9-42.8 61.6-87.5 123.1-155.5 123.1s-85.5-39.5-164-39.5c-76.5 0-103.7 40.8-165.9 40.8s-105.6-57-155.5-127C46.7 790.7 0 663 0 541.8c0-194.4 126.4-297.5 250.8-297.5 66.1 0 121.2 43.4 162.7 43.4 39.5 0 101.1-46 176.3-46 28.5 0 130.9 2.6 198.3 99.2zm-234-181.5c31.1-36.9 53.1-88.1 53.1-139.3 0-7.1-.6-14.3-1.9-20.1-50.6 1.9-110.8 33.7-147.1 75.8-28.5 32.4-55.1 83.6-55.1 135.5 0 7.8 1.3 15.6 1.9 18.1 3.2.6 8.4 1.3 13.6 1.3 45.4 0 102.5-30.4 135.5-71.3z" />
+  </svg>
+);
+
 /** Google のロゴ（Google のログインボタンの指針どおり、色は変えない） */
 const GoogleIcon = () => (
   <svg aria-hidden width="18" height="18" viewBox="0 0 48 48">
@@ -165,7 +209,8 @@ const GoogleIcon = () => (
  * 本番のビルドには入らない。
  *
  * portless の `*.localhost` は Google のリダイレクト URI に登録できず Google のログインが通らないので、
- * 人間はここから許可リストのメールアドレスでログインする。サーバー側で `TEST_SIGN_IN=enabled` が
+ * 人間はここから許可リストのメールアドレスでログインする。Apple は戻り先に localhost も登録できないので、
+ * 開発サーバーでは Apple のログインは通らない（ADR 0036）。サーバー側で `TEST_SIGN_IN=enabled` が
  * なければ 404 になる。
  */
 const TestSignInForm = () => (
@@ -178,7 +223,7 @@ const TestSignInForm = () => (
       開発用ログインのメールアドレス
     </label>
     <p id="test-sign-in-email-hint" className="text-xs text-muted-foreground">
-      Google を通さない。許可リストに載せたもの
+      Google や Apple を通さない。許可リストに載せたもの
     </p>
     <div className="flex gap-2">
       <input

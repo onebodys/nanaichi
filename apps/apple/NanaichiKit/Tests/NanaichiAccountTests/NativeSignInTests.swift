@@ -33,12 +33,14 @@ struct NativeSignInTests {
         #expect((PKCE(verifier: text) != nil) == valid)
     }
 
-    @Test("ログインの入口は challenge と S256 をクエリに付ける")
-    func startURL() throws {
+    @Test(
+        "ログインの入口は challenge と S256 と、選んだログイン先をクエリに付ける",
+        arguments: [(SignInProvider.google, "google"), (.apple, "apple")])
+    func startURL(_ provider: SignInProvider, _ query: String) throws {
         let pkce = try #require(PKCE(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
         #expect(
-            NativeSignIn().startURL(pkce).absoluteString
-                == "https://nanaichi.app/api/native-auth/start?code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+            NativeSignIn().startURL(pkce, provider: provider).absoluteString
+                == "https://nanaichi.app/api/native-auth/start?code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&provider=\(query)"
         )
     }
 

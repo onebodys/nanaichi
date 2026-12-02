@@ -35,7 +35,7 @@ api.get("/health", (c) => c.json({ status: "ok" }));
 api.all("/auth/*", (c) => authFor(c).handler(c.req.raw));
 // MCP サーバー。画面のセッションではなく OAuth のアクセストークンで守る（mcp-routes.ts）
 api.route("/", mcpRoutes);
-// ネイティブアプリのログイン。Google のログインを経て、Bearer トークンを受け取る（native-auth-routes.ts、ADR 0029）
+// ネイティブアプリのログイン。Google や Apple のログインを経て、Bearer トークンを受け取る（native-auth-routes.ts、ADR 0029・0036）
 api.route("/", nativeAuthRoutes);
 // Google を通さないテスト用のログイン。ローカルの開発サーバーと E2E でだけ開き、それ以外では 404（ADR 0008）
 api.route("/", testSignInRoutes);

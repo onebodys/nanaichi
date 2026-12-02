@@ -40,11 +40,11 @@ enum SignInResult {
     case failed(String)
 }
 
-/// ログインとトークンの置き場所。リリースのビルドは Google と Keychain を使う。
+/// ログインとトークンの置き場所。リリースのビルドは Google か Apple のログインと Keychain を使う。
 /// `onExpired` は、その記録先でログインが切れていた（401）ときに呼ばれる。何回呼ばれてもよい
 struct AccountGateway {
     let restore: (_ onExpired: @escaping @Sendable () -> Void) -> RestoredAccount
-    let signIn: @MainActor (_ onExpired: @escaping @Sendable () -> Void) async -> SignInResult
+    let signIn: @MainActor (_ provider: SignInProvider, _ onExpired: @escaping @Sendable () -> Void) async -> SignInResult
 }
 
 extension AccountGateway {
@@ -88,10 +88,10 @@ extension AccountGateway {
                     return .unreadable("ログインの情報を Keychain から読めなかったので、\(device.name) の記録で開きました。")
                 }
             },
-            signIn: { onExpired in
+            signIn: { provider, onExpired in
                 // ログインを始めるたびに作り直す。INVALID_GRANT のあとも、同じコードで引き換え直さずここからやり直す
                 let pkce = PKCE.random()
-                switch await WebAuthentication().open(nativeSignIn.startURL(pkce)) {
+                switch await WebAuthentication().open(nativeSignIn.startURL(pkce, provider: provider)) {
                 case .cancelled: return .cancelled
                 case .unavailable: return .failed("ログインの画面を開けませんでした。")
                 case .returned(let url):
