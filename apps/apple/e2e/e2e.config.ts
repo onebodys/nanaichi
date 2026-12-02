@@ -1,5 +1,6 @@
 import type { E2EConfig } from "e2e";
 import { mobile } from "@e2e-dev/mobile";
+import { launchArguments } from "./launch.ts";
 
 // iPhone のアプリを iOS のシミュレーターで動かす E2E テスト（https://e2e.tester.army、Issue #75）。
 // アプリのビルドとシミュレーターの用意は scripts/e2e.sh がして、シミュレーターを E2E_IPHONE_SIMULATOR で渡す。
@@ -15,8 +16,8 @@ export default {
       engine: mobile({ platform: "ios", device: process.env.E2E_IPHONE_SIMULATOR }),
       app: {
         bundleId: "app.nanaichi.ios",
-        // 起動の引数（デバッグのビルドにだけある起動のしかた）は、開き直しても時刻が続くよう、テストが起動のたびに渡す
-        // （tests/one-round.e2e.ts の launchArguments）
+        // app.open() のたびに、記録と設定を空にして開く（起動の引数は launch.ts）
+        launchArguments: launchArguments({ reset: true, appearance: "Light" }),
       },
     },
   ],
