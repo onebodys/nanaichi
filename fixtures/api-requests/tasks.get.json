@@ -1,0 +1,10 @@
+{
+  "endpoint": "GET /api/tasks",
+  "requests": [
+    {
+      "name": "タスクの一覧を読む",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/tasks"
+    }
+  ]
+}

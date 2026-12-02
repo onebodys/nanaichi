@@ -98,6 +98,12 @@ kamae はフロントエンドを対象外にしているため、ここで補�
   - この制約は Oxlint の `no-restricted-globals` で**機械的に検査**する。ほかのファイルの通信（`client/task-api.ts` など）は、`client/remote-backend.ts` の `requestApi` を通す。
 - エンドポイントを足したら、スキーマを `domain/` に、関数を `client/remote-backend.ts` に足し、「実際の応答がスキーマに合う」ことを結合テスト（`*.workers.test.ts` など）で、「通信層が Result で返す」ことを `client/remote-backend.test.ts` で確かめる。
 
+### 前の版のアプリのリクエストを断らない（ADR 0034）
+
+- API の要求を厳しくする変更（項目を必須にする、受け付ける値を狭める、形を変えるなど）は、前の版のアプリが送るリクエストを断らない形で入れる。新しい項目は省略可で足し、省いたときの振る舞いを決める。
+- アプリが送るリクエストの例を、エンドポイントごとに `fixtures/api-requests/` に置く。リクエストの形を足したり変えたりしたら、前の形の例を消さずに残し、新しい形の例を足す。
+  - `server/previous-app-requests.workers.test.ts` が、例をすべて送って断られないことと、アプリが送るエンドポイントに例があることを**機械的に検査**する。
+
 ## 6. 用語とコードの対応
 
 - コード上の識別子は `GLOSSARY.md` の英語名を使う（Focus, Journal, Break, Phase, Idle, Set, Round, Session, SessionEvent, Start, Pause, Resume, Abort, RestartFocus, SkipBreak, Advance, End, AutoEnd, CompletedSet, AbortedSet, Snapshot, JournalEntry, Timeline, PhaseChange, AdvanceMode, AwaitingAdvance, ClockOffset, Revision, SyncMessage）。

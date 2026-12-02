@@ -1,0 +1,10 @@
+{
+  "endpoint": "GET /api/tags",
+  "requests": [
+    {
+      "name": "使っているタグを読む",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/tags"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "endpoint": "POST /api/session",
+  "requests": [
+    {
+      "name": "開始（Watch の頼みも iPhone が送る）",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/session",
+      "body": {
+        "id": "14b1531c-5fb8-4280-ae06-27718b0ff50a"
+      }
+    }
+  ]
+}

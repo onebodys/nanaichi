@@ -1,0 +1,13 @@
+{
+  "endpoint": "PATCH /api/tasks/:id",
+  "requests": [
+    {
+      "name": "タスクの名前を変える",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/tasks/90efdb02-19aa-4397-93a1-8fa620bc1628",
+      "body": {
+        "title": "図書館に本を返す"
+      }
+    }
+  ]
+}
