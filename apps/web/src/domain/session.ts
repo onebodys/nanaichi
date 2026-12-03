@@ -253,6 +253,9 @@ export const Session = {
 /** 記録の上でまだ閉じていないセッション。同時に持てるセッションは1つまでなので高々1つ */
 export type FindOpenSession = () => Session | undefined;
 
+/** ID からセッションを探す。閉じたセッションも見つかる（録音したときのセッションに記入するのに使う、ADR 0031） */
+export type FindSession = (id: SessionId) => Session | undefined;
+
 /** 操作イベントの ID から、そのイベントを含むセッションを探す（二重送信の判定に使う） */
 export type FindSessionByEventId = (eventId: SessionEventId) => Session | undefined;
 

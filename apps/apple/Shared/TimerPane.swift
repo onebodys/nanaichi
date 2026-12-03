@@ -493,6 +493,8 @@ private struct PhoneOperationButtons: View {
                     button(other, isMain: false).buttonStyle(.bordered).foregroundStyle(.primary)
                 }
             }
+            // 字を縮めたボタン（休憩をスキップ）も低くならないよう、並んだボタンの高さをいちばん高いものにそろえる
+            .fixedSize(horizontal: false, vertical: true)
         }
         .controlSize(.large)
         .labelStyle(.titleAndIcon)
@@ -536,7 +538,8 @@ extension View {
             .minimumScaleFactor(0.7)
             .font(main ? .title3.weight(.semibold) : .body)
             .padding(.vertical, main ? 6 : 0)
-            .frame(maxWidth: .infinity)
+            // ほかの操作のボタンは、並んだボタンの高さに合わせて伸びる（`PhoneOperationButtons`）
+            .frame(maxWidth: .infinity, maxHeight: main ? nil : .infinity)
     }
 
     /// 操作のボタンの見せ方。iPhone と iPad はアイコンと文言を並べ、Watch のアイコンだけのボタンと結びつけて覚えてもらう

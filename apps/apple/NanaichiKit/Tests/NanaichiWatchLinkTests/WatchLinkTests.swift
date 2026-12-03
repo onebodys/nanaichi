@@ -268,6 +268,9 @@ private actor NextSessionStartsBeforeOperating: Backend {
     func writeJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
         -> Result<JournalEntry, BackendError>
     { await base.writeJournalEntry(id: id, body: body, tags: tags) }
+    func writeRecordedJournalEntry(id: JournalEntryId, body: String, tags: [TagName], recording: Recording) async
+        -> Result<JournalEntry, BackendError>
+    { await base.writeRecordedJournalEntry(id: id, body: body, tags: tags, recording: recording) }
     func editJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
         -> Result<JournalEntry, BackendError>
     { await base.editJournalEntry(id: id, body: body, tags: tags) }
@@ -620,6 +623,87 @@ func requestFromBeforeRelaunchIsAccepted() async throws {
         Issue.record("起き直した iPhone が操作を断った: \(reply)")
         return
     }
+}
+
+/// 録音を文字にした本文が、いまの記録先のどの記入になっているか
+private func entriesOf(_ backend: DeviceBackend) async throws -> [JournalEntry] {
+    try await backend.getTimeline(before: nil).get().sessions.flatMap(\.entries)
+}
+
+private func recordingId() -> JournalEntryId { JournalEntryId(UUID().uuidString.lowercased())! }
+
+@Test("Watch の録音は、録音したときの記録先がいまの記録先と同じなら、録音したときのセッションの記入として録音した時刻で書く")
+func recordingWritten() async throws {
+    let clock = TestClock()
+    let backend = phoneBackend(clock)
+    let session = sessionOf(await replyTo(.start(id: eventId(), recordStore: store.store), using: backend, recordStore: store))
+    let recordedAt = clock.read().adding(milliseconds: 3 * 60_000)
+    clock.advance(minutes: 9)
+    let recording = WatchRecording(id: recordingId(), recordedAt: recordedAt, session: session!, recordStore: store.store)
+
+    let written = await writeWatchRecording(recording, body: "録音した", tags: [], using: backend, recordStore: store.store)
+
+    let entry = try written.get()
+    #expect(entry.id == recording.id)
+    #expect(entry.sessionId == session)
+    #expect(entry.writtenAt == recordedAt)
+    #expect(try await entriesOf(backend) == [entry])
+}
+
+@Test("録音したときの記録先がいまの記録先と違えば（ログイン・ログアウトした）、書かずに記録先が替わったと断る")
+func recordingForAnotherRecordStore() async throws {
+    let clock = TestClock()
+    let backend = phoneBackend(clock)
+    let session = sessionOf(await replyTo(.start(id: eventId(), recordStore: store.store), using: backend, recordStore: store))
+    let recording = WatchRecording(
+        id: recordingId(), recordedAt: clock.read(), session: session!, recordStore: RecordStoreId("account"))
+    clock.advance(minutes: 1)
+
+    let written = await writeWatchRecording(recording, body: "録音した", tags: [], using: backend, recordStore: store.store)
+
+    #expect(written == .failure(.recordStoreChanged))
+    #expect(try await entriesOf(backend).isEmpty)
+}
+
+@Test("録音した時刻にセッションが終わっていたら、書かずに記録先の断った理由を返す")
+func recordingAfterSessionEnded() async throws {
+    let clock = TestClock()
+    let backend = phoneBackend(clock)
+    let session = sessionOf(await replyTo(.start(id: eventId(), recordStore: store.store), using: backend, recordStore: store))
+    clock.advance(minutes: 10)
+    _ = await replyTo(operate(.end, session), using: backend, recordStore: store)
+    clock.advance(minutes: 1)
+    let recording = WatchRecording(id: recordingId(), recordedAt: clock.read(), session: session!, recordStore: store.store)
+
+    let written = await writeWatchRecording(recording, body: "録音した", tags: [], using: backend, recordStore: store.store)
+
+    #expect(written == .failure(.backend(.rejected(.recordedAfterSessionEnded))))
+    #expect(try await entriesOf(backend).isEmpty)
+}
+
+@Test("同じ録音を2回書いても、記入は1件")
+func recordingWrittenTwice() async throws {
+    let clock = TestClock()
+    let backend = phoneBackend(clock)
+    let session = sessionOf(await replyTo(.start(id: eventId(), recordStore: store.store), using: backend, recordStore: store))
+    let recording = WatchRecording(id: recordingId(), recordedAt: clock.read(), session: session!, recordStore: store.store)
+    clock.advance(minutes: 1)
+
+    let first = await writeWatchRecording(recording, body: "録音した", tags: [], using: backend, recordStore: store.store)
+    clock.advance(minutes: 1)
+    let second = await writeWatchRecording(recording, body: "録音した", tags: [], using: backend, recordStore: store.store)
+
+    #expect(second == first)
+    #expect(try await entriesOf(backend).count == 1)
+}
+
+@Test("Watch の録音は、送る形にして戻しても同じ")
+func recordingCoding() {
+    let recording = WatchRecording(
+        id: recordingId(), recordedAt: t0, session: SessionId(UUID().uuidString.lowercased())!,
+        recordStore: store.store)
+
+    #expect(WatchLinkCoding.decode(WatchRecording.self, from: WatchLinkCoding.encode(recording)) == recording)
 }
 
 @Test("Watch が今の様子を頼むと、iPhone の記録先の今のスナップショットが返る")

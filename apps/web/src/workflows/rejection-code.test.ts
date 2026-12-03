@@ -38,6 +38,16 @@ const cases: ReadonlyArray<Readonly<{ scene: string; error: WorkflowError; code:
       code: "ANOTHER_SESSION_IN_PROGRESS",
     },
     {
+      scene: "録音した時刻に、録音したときのセッションが終わっていたとき",
+      error: { kind: "RecordedAfterSessionEnded" },
+      code: "RECORDED_AFTER_SESSION_ENDED",
+    },
+    {
+      scene: "録音したときのセッションが記録されていないとき",
+      error: { kind: "SessionNotFound" },
+      code: "SESSION_NOT_FOUND",
+    },
+    {
       scene: "休憩中に中断したとき",
       error: { kind: "OperationRejected", operation: "Abort", at: new Date(0), during: "Break" },
       code: "OPERATION_REJECTED",

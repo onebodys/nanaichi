@@ -39,6 +39,17 @@ private struct Operator {
         try run(now) { try writeJournalEntry(records, id: id, body: body, tags: tags(names), now: now) }
     }
 
+    /// Watch の録音から来た記入。`session` は録音したときのセッション（ADR 0031）
+    func record(
+        _ now: Instant, _ body: String, recordedAt: Instant, session: SessionId, id: JournalEntryId = entryId()
+    ) throws -> Result<JournalEntry, WriteJournalEntryError> {
+        try run(now) {
+            try writeRecordedJournalEntry(
+                records, id: id, body: body, tags: [], recording: Recording(recordedAt: recordedAt, session: session),
+                now: now)
+        }
+    }
+
     func edit(_ now: Instant, _ id: JournalEntryId, _ body: String, _ names: [String]) throws
         -> Result<JournalEntry, EditJournalEntryError>
     {
@@ -359,6 +370,74 @@ struct JournalEntryContractTests {
             #expect(sessions[1].entries.map { $0.body.unwrap() } == ["直した"])
             #expect(sessions[1].entries.map(\.tags) == [[tag("b")]])
             #expect(sessions[1].entries.first?.updatedAt == at(10))
+        }
+    }
+
+    @Test("録音した記入は、終えたセッションにも録音した時刻で書け、そのセッションの記入として時刻の順に並び、終了の時刻は変わらない")
+    func recordingInEndedSession() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let (first, _) = try inSession(try store.start(at(0)).get())
+            let typed = try store.write(at(6), "画面から").get()
+            _ = try store.operate(at(10), .end).get()
+            _ = try store.start(at(12)).get()
+
+            let recorded = try store.record(at(15), "録音した", recordedAt: at(4), session: first.id).get()
+
+            #expect(recorded.sessionId == first.id)
+            #expect(recorded.writtenAt == at(4))
+            #expect(recorded.updatedAt == at(4))
+            let sessions = try store.timeline(at(16)).sessions
+            #expect(sessions.count == 2)
+            #expect(sessions[0].entries.isEmpty)
+            #expect(ids(sessions[1].entries) == [recorded.id, typed.id])
+            #expect(sessions[1].session.journalEntryTimes == [at(4), at(6)])
+            let state = try #require(try records.findSession(first.id)).stateAt(at(16))
+            #expect(ended(state)?.endedAt == at(10))
+            #expect(ended(state)?.endedBy == .end)
+        }
+    }
+
+    @Test("自動終了したセッションには、最後の記入までの録音は書けて終了の時刻は動かず、それより後の録音は断られる")
+    func recordingInAutoEndedSession() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let (session, _) = try inSession(try store.start(at(0)).get())
+            _ = try store.write(at(30), "最後の記入").get()
+
+            #expect(
+                try failed(store.record(at(100), "遅れて届いた", recordedAt: at(31), session: session.id))
+                    == .recordedAfterSessionEnded)
+            let recorded = try store.record(at(101), "間に合った", recordedAt: at(29), session: session.id).get()
+
+            #expect(recorded.writtenAt == at(29))
+            let state = try #require(try records.findSession(session.id)).stateAt(at(102))
+            #expect(ended(state)?.endedAt == at(30))
+            #expect(ended(state)?.endedBy == .autoEnd)
+        }
+    }
+
+    @Test("開いているセッションに受け付けるより前の時刻の録音を書くと、自動終了はその時刻から数える")
+    func recordingExtendsAutoEnd() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let (session, _) = try inSession(try store.start(at(0)).get())
+
+            _ = try store.record(at(50), "録音した", recordedAt: at(40), session: session.id).get()
+
+            #expect(!isNoSession(try store.current(at(97))))
+            #expect(isNoSession(try store.current(at(98))))
+        }
+    }
+
+    @Test("録音したときのセッションが記録にない録音は断られる")
+    func recordingOfUnknownSession() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            _ = try store.start(at(0)).get()
+
+            #expect(
+                try failed(store.record(at(5), "録音した", recordedAt: at(4), session: sessionId())) == .sessionNotFound)
         }
     }
 

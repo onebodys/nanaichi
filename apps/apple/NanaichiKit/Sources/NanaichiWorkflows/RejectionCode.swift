@@ -31,6 +31,8 @@ extension WriteJournalEntryError: WorkflowError {
         switch self {
         case .invalidInput: .invalidRequest
         case .noSessionInProgress: .noSessionInProgress
+        case .recordedAfterSessionEnded: .recordedAfterSessionEnded
+        case .sessionNotFound: .sessionNotFound
         case .tagLimitExceeded: .tagLimitExceeded
         case .journalEntryNotFound: .journalEntryNotFound
         }

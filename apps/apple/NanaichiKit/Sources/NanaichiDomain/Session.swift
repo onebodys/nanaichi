@@ -255,6 +255,8 @@ extension SessionSnapshot: Codable {
 public protocol SessionStore {
     /// 閉じていないセッション。自動終了の時刻を過ぎていても、閉じるまではここに出る
     func findOpenSession() throws -> Session?
+    /// セッション `id`（閉じたものも含む）。録音したときのセッションに記入するのに使う（ADR 0031）
+    func findSession(_ id: SessionId) throws -> Session?
     /// 操作イベント `eventId` を含むセッション（閉じたものも含む）
     func findSessionByEventId(_ eventId: SessionEventId) throws -> Session?
     /// 始めたばかりのセッションを、開始の操作イベントとともに記録する

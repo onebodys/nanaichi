@@ -31,13 +31,16 @@ final class PhoneLayoutTests: XCTestCase {
         return app
     }
 
-    /// アプリを終了し、時計の速さを `scale` に替えて開き直す。記録した時刻より前に戻らないよう、今の時刻から続ける
+    /// アプリを終了し、時計の速さを `scale` に替えて開き直す。記録した時刻より前に戻らないよう、今の時刻から続ける。
+    /// `skippingTo` を渡せば、時計をその時刻（ミリ秒）まで進めてから続ける
     @MainActor
     private func relaunch(
-        _ app: XCUIApplication, scale: Double, manualAdvance: String, until change: (XCUIApplication) -> ScreenChange
+        _ app: XCUIApplication, scale: Double, skippingTo skipped: Double? = nil, manualAdvance: String,
+        until change: (XCUIApplication) -> ScreenChange
     ) -> XCUIApplication {
         app.terminate()
-        clock = clock.continuing(at: realNow(), scale: scale)
+        let real = realNow()
+        clock = ScaledClock(reading: max(skipped ?? 0, clock.now(at: real)), at: real, scale: scale)
         let next = application(resetting: false, manualAdvance: manualAdvance)
         launch(next, until: change(next))
         return next
@@ -59,6 +62,7 @@ final class PhoneLayoutTests: XCTestCase {
         tap(app.buttons["timer.start"], until: .reads(app, "timer.phase", "集中"), failsOn: timerError(app))
         allowNotificationsIfAsked()
         assertFits(app, inSession + ["timer.countdown"], named: "L02-集中")
+        assertSameShape(app, main: "operation.Pause", others: ["operation.Abort", "operation.End"])
 
         tap(
             app.buttons["operation.Pause"], until: .appears(app.staticTexts["timer.paused"], failure: "一時停止にならない"),
@@ -83,6 +87,7 @@ final class PhoneLayoutTests: XCTestCase {
         let body = app.textViews["journal.body"]
         tap(app.buttons["operation.Advance"], until: .appears(body, failure: "ジャーナルに入っても記入のシートが開かない"))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "記入のシートが開いてもキーボードが出ない")
+        waitFor(app, "journal.phase", toRead: "ジャーナル")
         attachScreenshot(named: "L06-記入のシート")
         tap(app.buttons["journal.close"], until: .disappears(body, failure: "記入のシートが閉じない"))
         waitFor(app, "timer.phase", toRead: "ジャーナル")
@@ -102,21 +107,58 @@ final class PhoneLayoutTests: XCTestCase {
         }
         waitFor(app, "timer.phase", toRead: "切り替え待ち", timeout: 60 / fast + 20)
         assertFits(app, inSession + ["timer.countdown"], named: "L08-切り替え待ち（休憩の前）")
+        assertSameShape(app, main: "operation.Advance", others: ["operation.SkipBreak", "operation.End"])
 
         app = relaunch(app, scale: slow, manualAdvance: "JournalToBreak") {
             .appears($0.buttons["operation.Advance"], failure: "開き直すと切り替え待ちが出ない")
         }
         tap(app.buttons["operation.Advance"], until: .reads(app, "timer.phase", "休憩"), failsOn: timerError(app))
         assertFits(app, inSession + ["timer.countdown"], named: "L09-休憩")
+        assertSameShape(app, main: "operation.SkipBreak", others: ["operation.Pause", "operation.End"])
         tap(
             app.buttons["operation.Pause"], until: .appears(app.staticTexts["timer.paused"], failure: "一時停止にならない"),
             failsOn: timerError(app))
         assertFits(app, inSession + ["timer.countdown", "timer.paused"], named: "L10-休憩（一時停止中）")
+        assertSameShape(app, main: "operation.Resume", others: ["operation.SkipBreak", "operation.End"])
 
         tap(
             app.buttons["operation.End"], until: .appears(app.staticTexts["summary.title"], failure: "まとめが出ない"),
             failsOn: timerError(app))
         assertFits(app, ["summary.title", "summary", "timer.start"], named: "L11-セッションのまとめ")
+    }
+
+    /// アカウントの画面を開いている間にジャーナルのフェーズに入ると、記入のシートは開かず、アカウントの画面を閉じ終えてから
+    /// 開く（シートは1つずつしか出せない）。閉じても、鉛筆のボタンからまた開ける
+    @MainActor
+    func testJournalSheetOpensAfterTheAccountScreenCloses() throws {
+        clock = ScaledClock(origin: realNow(), scale: slow)
+        var app = application(resetting: true, manualAdvance: "")
+        launch(app, until: .appears(app.buttons["timer.start"], failure: "ホームが開かない"))
+        let pressed = clock.now(at: realNow())
+        tap(app.buttons["timer.start"], until: .reads(app, "timer.phase", "集中"), failsOn: timerError(app))
+        allowNotificationsIfAsked()
+        let started = clock.now(at: realNow())
+
+        // セッションを始めたのは pressed から started のあいだ。集中が残り40秒ほどになるまで時計を進めて開き直し、
+        // ジャーナルに入る前にアカウントの画面を開く
+        let focus = 7 * 60 * 1000.0
+        app = relaunch(app, scale: slow, skippingTo: pressed + focus - 40_000, manualAdvance: "") {
+            .reads($0, "timer.phase", "集中")
+        }
+        tap(app.buttons["toolbar.account"], until: .appears(app.buttons["account.close"], failure: "アカウントの画面が開かない"))
+        let journalStarted = started + focus + 5000
+        waitFor(
+            .holds({ self.clock.now(at: realNow()) >= journalStarted }, failure: { "ジャーナルに入る時刻にならない" }),
+            timeout: (journalStarted - clock.now(at: realNow())) / clock.scale / 1000 + 10)
+        XCTAssertFalse(app.textViews["journal.body"].exists, "アカウントの画面の上に記入のシートが出る")
+
+        let body = app.textViews["journal.body"]
+        tap(app.buttons["account.close"], until: .disappears(app.buttons["account.close"], failure: "アカウントの画面が閉じない"))
+        XCTAssertTrue(body.waitForExistence(timeout: 10), "アカウントの画面を閉じても記入のシートが開かない")
+        waitFor(app, "journal.phase", toRead: "ジャーナル")
+        attachScreenshot(named: "L12-アカウントの画面を閉じたあとに開いた記入のシート")
+        tap(app.buttons["journal.close"], until: .disappears(body, failure: "記入のシートが閉じない"))
+        tap(app.buttons["toolbar.journal"], until: .appears(body, failure: "鉛筆のボタンで記入のシートが開かない"))
     }
 
     /// アカウントの画面（ログインしていない）で、Apple と Google のログインのボタンが同じ高さ・同じ幅で別々の行に並び、
@@ -128,7 +170,7 @@ final class PhoneLayoutTests: XCTestCase {
         launch(app, until: .appears(app.buttons["timer.start"], failure: "ホームが開かない"))
         tap(app.buttons["toolbar.account"], until: .appears(app.buttons["account.close"], failure: "アカウントの画面が開かない"))
         XCTAssertTrue(app.buttons["account.signIn"].waitForExistence(timeout: 5), "ログインのボタンがない")
-        assertFits(app, ["account.signIn.apple", "account.signIn"], named: "L12-アカウント（ログインのボタン）")
+        assertFits(app, ["account.signIn.apple", "account.signIn"], named: "L13-アカウント（ログインのボタン）")
 
         guard let root = try? app.snapshot() else { return XCTFail("画面の階層を写せない") }
         let elements = descendantsOf(root)
@@ -222,13 +264,18 @@ private struct ScaledClock {
     let origin: Double
     let scale: Double
 
-    func now(at real: Double) -> Double { origin + (real - origin) * scale }
-
-    /// 実際の時刻 `real` にこの時計が指す時刻から続けて、速さ `scale` で進む時計（速さは 1 以外）。
-    /// o′ + (real − o′) × s′ = now(real) を o′ について解く
-    func continuing(at real: Double, scale newScale: Double) -> ScaledClock {
-        ScaledClock(origin: (now(at: real) - real * newScale) / (1 - newScale), scale: newScale)
+    init(origin: Double, scale: Double) {
+        self.origin = origin
+        self.scale = scale
     }
+
+    /// 実際の時刻 `real` に時刻 `domain` を指し、そこから速さ `scale` で進む時計（速さは 1 以外）。
+    /// o + (real − o) × scale = domain を o について解く
+    init(reading domain: Double, at real: Double, scale: Double) {
+        self.init(origin: (domain - real * scale) / (1 - scale), scale: scale)
+    }
+
+    func now(at real: Double) -> Double { origin + (real - origin) * scale }
 }
 
 private func realNow() -> Double { Date().timeIntervalSince1970 * 1000 }

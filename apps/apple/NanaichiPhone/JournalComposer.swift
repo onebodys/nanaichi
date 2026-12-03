@@ -25,10 +25,8 @@ final class JournalComposer {
         session != nil && !sending && !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// 送れずに残っている記入があるか。帯の記入か、送れずに入力欄へ戻した本文（直前の送信が失敗し、本文が残っている）
-    var hasUnsent: Bool {
-        !draft.unsent.isEmpty || (timer.writeErrorMessage != nil && !draft.body.isEmpty)
-    }
+    /// 送れずに残っている記入があるか（`JournalDraft.hasUnsent`）
+    var hasUnsent: Bool { draft.hasUnsent }
 
     /// 記入のシートを開けるか。セッションの外でも、帯の記入や入力欄の本文が残っていれば、開いて見られるようにする
     var canOpen: Bool { session != nil || !draft.unsent.isEmpty || !draft.body.isEmpty }
@@ -52,8 +50,8 @@ final class JournalComposer {
     }
 }
 
-/// ツールバーの鉛筆のボタン。記入のシートを開く（`JournalComposer.canOpen`。セッションの外でも、帯の記入をコピーしたり
-/// 捨てたりできるように）。ジャーナルのフェーズのあいだはジャーナルの色にする。送れずに残っている記入があれば赤い点を付け、
+/// ツールバーの鉛筆のボタン。記入のシートを開く（`JournalComposer.canOpen`。セッションの外でも、帯の記入や残った本文を
+/// コピーしたり捨てたりできるように）。ジャーナルのフェーズのあいだはジャーナルの色にする。送れずに残っている記入があれば赤い点を付け、
 /// シートを閉じている間に送れなかったときも気づけるようにする
 struct JournalButton: View {
     let composer: JournalComposer
@@ -87,7 +85,8 @@ struct JournalButton: View {
 /// 開いたらすぐ書けるようカーソルを置き、ジャーナルのフェーズのあいだは枠をジャーナルの色にする。送信ボタンは
 /// キーボードに隠れないナビゲーションバーに置き、Return は改行にする（iPhone のキーボードには ⌘ がないので、
 /// 送信キーは選ばせない）。シートに隠れたタイマーの代わりに、いまのフェーズと残り時間を上に出す。
-/// セッションの外では書けないので入力欄を使えなくし、送れなかった記入の帯だけを扱える
+/// セッションの外では書けないので入力欄を使えなくする。書いている間にセッションが終わったら（ほかの端末で終えた、
+/// 自動終了したなど）上に終わったことを出し、残った本文はコピーするか捨てられるようにする（次のセッションでも書き続けられる）
 struct JournalSheet: View {
     let timer: TimerModel
     @Bindable var composer: JournalComposer
@@ -101,8 +100,16 @@ struct JournalSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if case .inSession(_, let state, _) = timer.view {
+                    switch timer.view {
+                    case .inSession(_, let state, _):
                         PhaseLine(state: state)
+                    case .ended(_, let ended):
+                        Text(endedMessageOf(ended.endedBy))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("journal.ended")
+                    case .loading, .loadFailed, .noSession:
+                        EmptyView()
                     }
                     if !composer.draft.unsent.isEmpty {
                         UnsentEntries(
@@ -110,7 +117,11 @@ struct JournalSheet: View {
                             onReturnToInput: { composer.draft.returnToInput($0) },
                             onDiscard: { composer.draft.discard($0) })
                     }
-                    editor
+                    if inSession || composer.draft.body.isEmpty {
+                        editor
+                    } else {
+                        HeldBody(text: composer.draft.body) { composer.draft.body = "" }
+                    }
                     if let message = timer.writeErrorMessage {
                         Text(message)
                             .font(.callout)
@@ -176,17 +187,57 @@ struct JournalSheet: View {
     }
 }
 
-/// シートの上に出す、いまのフェーズと残り時間（ジャーナルの1分のうち、あとどれだけ書けるか）
+/// セッションの外で入力欄に残っている本文。セッションの外では送れないので入力欄の代わりに出し、長押しでコピーするか
+/// 捨てられるようにする。捨てなければ、次のセッションを始めたときに入力欄に入っている
+private struct HeldBody: View {
+    let text: String
+    let discard: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("journal.heldBody")
+            Text("セッションの外では送れません。次のセッションを始めると、この本文から書き続けられます。本文は長押しでコピーできます。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("捨てる", role: .destructive, action: discard)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("journal.discardHeldBody")
+            }
+        }
+        .padding(10)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10).strokeBorder(.separator, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        }
+    }
+}
+
+/// シートの上に出す、いまのフェーズと残り時間（ジャーナルの1分のうち、あとどれだけ書けるか）。
+/// 一時停止中は、タイマーのフェーズの札と同じく止まっていることを示す
 private struct PhaseLine: View {
     let state: UnendedTimerState
+
+    private var isPaused: Bool {
+        guard case .paused = state.inPhase?.clock else { return false }
+        return true
+    }
 
     var body: some View {
         let style = PhaseStyle.of(state)
         HStack(spacing: 6) {
-            Image(systemName: style.symbol)
+            Image(systemName: isPaused ? "pause.fill" : style.symbol)
                 .accessibilityHidden(true)
             Text(stateNameOf(state.kind))
                 .accessibilityIdentifier("journal.phase")
+            if isPaused {
+                Text("· 一時停止中")
+                    .accessibilityIdentifier("journal.paused")
+            }
             if let inPhase = state.inPhase {
                 Text(countdownTextOf(remainingSeconds: inPhase.remainingSeconds))
                     .monospacedDigit()

@@ -17,6 +17,10 @@ const API_ERROR_CODES = [
   "NO_SESSION_IN_PROGRESS",
   /** 操作したセッションとは別のセッションが開いている（409） */
   "ANOTHER_SESSION_IN_PROGRESS",
+  /** 録音した時刻に、録音したときのセッションが終わっていた（409、ADR 0031） */
+  "RECORDED_AFTER_SESSION_ENDED",
+  /** 録音したときのセッションが記録されていない（404、ADR 0031） */
+  "SESSION_NOT_FOUND",
   /** その状態ではできない操作（409） */
   "OPERATION_REJECTED",
   /** 記録済みの操作イベントと同じ ID で別の操作（409、ADR 0007） */
