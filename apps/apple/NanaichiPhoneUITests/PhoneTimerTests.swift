@@ -61,6 +61,11 @@ final class PhoneTimerTests: XCTestCase {
             app.buttons["operation.Pause"], until: .appears(app.staticTexts["timer.paused"], failure: "一時停止にならない"),
             failsOn: timerError(app))
         attachScreenshot(named: "03-一時停止中")
+        // 一時停止中に開いた記入のシートも、止まっていることを示す
+        let paused = app.staticTexts["journal.paused"]
+        tap(app.buttons["toolbar.journal"], until: .appears(paused, failure: "記入のシートに一時停止中と出ない"))
+        waitFor(app, "journal.phase", toRead: "集中")
+        tap(app.buttons["journal.close"], until: .disappears(paused, failure: "記入のシートが閉じない"))
         tap(
             app.buttons["operation.Resume"], until: .disappears(app.staticTexts["timer.paused"], failure: "再開しない"),
             failsOn: timerError(app))
@@ -99,11 +104,16 @@ final class PhoneTimerTests: XCTestCase {
         attachScreenshot(named: "08-中断して待機")
         tap(app.buttons["operation.RestartFocus"], until: .reads(app, "timer.phase", "集中"), failsOn: timerError(app))
 
-        // 終了して開き直しても、同じ記録からセッションが続く（ダークの見た目もここで確かめる）
+        // 終了して開き直しても、同じ記録からセッションが続く（ダークの見た目もここで確かめる）。8倍では集中が53秒で
+        // 終わり、開き直して終了を押すまでに終わると記入のシートが開いてまとめの数も変わるので、一時停止してから終了する
+        tap(
+            app.buttons["operation.Pause"], until: .appears(app.staticTexts["timer.paused"], failure: "一時停止にならない"),
+            failsOn: timerError(app))
         app.terminate()
         app = application(timeScale: timeScale, resetting: false, appearance: "Dark", manualAdvance: "JournalToFocus")
         launch(app, until: .reads(app, "timer.phase", "集中"))
         waitFor(app, "timer.position", toRead: "2ラウンド目・1セット目")
+        XCTAssertTrue(app.staticTexts["timer.paused"].exists, "開き直すと一時停止中でなくなる")
         attachScreenshot(named: "09-開き直したあと（ダーク）")
 
         tap(

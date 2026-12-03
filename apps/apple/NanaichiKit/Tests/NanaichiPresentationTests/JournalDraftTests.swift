@@ -273,3 +273,67 @@ func resendFailedKeepsSession() {
     #expect(draft.unsent == [.unsent(a, session: s1)])
     #expect(standings(draft, in: s2) == [.previousSession])
 }
+
+@Test("書き足していないときに送れず入力欄に戻った本文は、送れなかった記入として残り、送ると残らない")
+func returnedAfterFailureIsUnsentUntilSent() {
+    let ids = Ids()
+    var draft = JournalDraft()
+    let a = writeAndSubmit(&draft, "A", ids)
+    #expect(!draft.hasUnsent)
+    draft.failed(a, in: s1)
+    #expect(draft.hasUnsent)
+    // 書き足しても、送るまでは残っている
+    draft.body = "A と続き"
+    #expect(draft.hasUnsent)
+    _ = draft.submit(tags: [], in: s1, newId: ids.next)
+    #expect(!draft.hasUnsent)
+}
+
+@Test("帯の記入を入力欄に戻すと、書き足した本文につないでも送れなかった記入として残り、入力欄を空にすると残らない")
+func returnedFromBandIsUnsentUntilCleared() {
+    let ids = Ids()
+    var draft = JournalDraft()
+    let a = writeAndSubmit(&draft, "A", ids)
+    draft.body = "B"
+    draft.failed(a, in: s1)
+    draft.returnToInput(a.id)
+    #expect(draft.unsent.isEmpty)
+    #expect(draft.body == "A\nB")
+    #expect(draft.hasUnsent)
+    draft.body = ""
+    #expect(!draft.hasUnsent)
+}
+
+@Test("帯の記入を捨てたあとに書いている本文は、送れなかった記入として数えない")
+func typedAfterDiscardIsNotUnsent() {
+    let ids = Ids()
+    var draft = JournalDraft()
+    let a = writeAndSubmit(&draft, "A", ids)
+    draft.body = "B"
+    draft.failed(a, in: s1)
+    #expect(draft.hasUnsent)
+    draft.discard(a.id)
+    #expect(draft.body == "B")
+    #expect(!draft.hasUnsent)
+}
+
+@Test("入力欄に戻った本文を消してから書いた本文は、送れなかった記入として数えない")
+func typedAfterClearingReturnedIsNotUnsent() {
+    let ids = Ids()
+    var draft = JournalDraft()
+    let a = writeAndSubmit(&draft, "A", ids)
+    draft.failed(a, in: s1)
+    draft.body = ""
+    draft.body = "C"
+    #expect(!draft.hasUnsent)
+}
+
+@Test("入力欄に戻った本文を空白と改行だけにすると、送れないので送れなかった記入として数えない")
+func whitespaceOnlyReturnedIsNotUnsent() {
+    let ids = Ids()
+    var draft = JournalDraft()
+    let a = writeAndSubmit(&draft, "A", ids)
+    draft.failed(a, in: s1)
+    draft.body = " \n "
+    #expect(!draft.hasUnsent)
+}
