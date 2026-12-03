@@ -88,7 +88,7 @@ SESSION_HISTORY_DEPTH=4 pnpm exec vp test run src/domain/session-history.check.t
 
 ## 対象のコードと同期したコミット
 
-検査が対象のコードを正しく写していることを、最後に確かめたコミット: **c7e227a**
+検査が対象のコードを正しく写していることを、最後に確かめたコミット: **3dea67f**
 
 対象:
 
@@ -101,7 +101,7 @@ SESSION_HISTORY_DEPTH=4 pnpm exec vp test run src/domain/session-history.check.t
 対象が変わったか見るには次を走らせる。
 
 ```sh
-git log --oneline c7e227a..HEAD -- apps/web/src/domain/timer-state.ts apps/web/src/domain/session.ts apps/web/src/domain/advance-mode.ts apps/web/src/domain/journal-entry.ts apps/web/src/workflows/operate-session.ts apps/web/src/workflows/write-journal-entry.ts apps/web/src/workflows/change-advance-mode.ts apps/web/src/workflows/auto-end-session.ts
+git log --oneline 3dea67f..HEAD -- apps/web/src/domain/timer-state.ts apps/web/src/domain/session.ts apps/web/src/domain/advance-mode.ts apps/web/src/domain/journal-entry.ts apps/web/src/workflows/operate-session.ts apps/web/src/workflows/write-journal-entry.ts apps/web/src/workflows/change-advance-mode.ts apps/web/src/workflows/auto-end-session.ts
 ```
 
 何か出たら、変更を読んで次を確かめる。記録の種類・受け付け方・時間の境目（フェーズの長さ、自動終了までの時間）が検査の `COMMANDS`・`record`・`STEPS_MS`・`RECORDED_BEFORE_MS` と合っているか。
