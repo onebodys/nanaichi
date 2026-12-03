@@ -1,5 +1,7 @@
 packages:
   - apps/*
+  # iPhone のアプリの E2E テスト（scripts/e2e.sh）。apps/apple は Swift なので、その中の e2e だけをパッケージにする
+  - apps/apple/e2e
   - packages/*
   - tools/*
 
@@ -12,6 +14,7 @@ catalog:
   "@base-ui/react": 1.9.0
   "@cloudflare/vite-plugin": 1.66.0
   "@cloudflare/vitest-plugin": 1.4.10
+  "@e2e-dev/mobile": 0.12.5
   "@e2e-dev/web": 0.15.3
   "@fontsource/ibm-plex-mono": 5.3.0
   "@fontsource/ibm-plex-sans-jp": 5.3.1

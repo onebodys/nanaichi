@@ -28,6 +28,7 @@ jobs:
       code: ${{ steps.diff.outputs.code }}
       apple: ${{ steps.diff.outputs.apple }}
       ui: ${{ steps.diff.outputs.ui }}
+      iphone_e2e: ${{ steps.diff.outputs.iphone_e2e }}
     steps:
       - id: diff
         env:
@@ -42,6 +43,7 @@ jobs:
         run: |
           code=true
           apple=true
+          iphone_e2e=true
           if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ]; then
             # compare API が返すファイルは 300 件まで。それを超えたら判定せず全部走らせる
             if files=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq 'if (.files | length) < 300 then .files[].filename else error("too many files") end'); then
@@ -55,6 +57,18 @@ jobs:
               if ! echo "$files" | grep -qE '(^apps/apple/|^fixtures/golden/|^\.github/workflows/)'; then
                 apple=false
               fi
+              # iPhone のアプリの E2E（iphone-e2e）は、apps/apple/ か、e2e の道具（e2e・@e2e-dev/mobile）の版が
+              # 変わったときだけ走らせる（Issue #75）。版は pnpm-workspace.yaml と pnpm-lock.yaml の差分の行で見る。
+              # 差分が大きすぎて GitHub が返さないときは、変わったかもしれないので走らせる
+              if ! echo "$files" | grep -qE '^apps/apple/'; then
+                iphone_e2e=false
+                if echo "$files" | grep -qxE 'pnpm-workspace\.yaml|pnpm-lock\.yaml'; then
+                  patches=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[] | select(.filename == "pnpm-workspace.yaml" or .filename == "pnpm-lock.yaml") | if .patch == null then "+missing-patch" else .patch end')
+                  if echo "$patches" | grep -qE "^[+-].*(missing-patch|@e2e-dev/mobile|[ '\"/]e2e[@\":])"; then
+                    iphone_e2e=true
+                  fi
+                fi
+              fi
             fi
           fi
           # iPhone と Watch のアプリの UI テスト（XCUITest）は macOS のランナーで長くかかるので、Swift のコードが変わっていて、
@@ -67,14 +81,20 @@ jobs:
               pull_request/*) [ "$HAS_UI_LABEL" = true ] && ui=true ;;
             esac
           fi
+          # iPhone のアプリの E2E は PR でだけ走らせる（main への push では走らせない、docs/E2E.md）
+          if [ "$EVENT" != pull_request ]; then
+            iphone_e2e=false
+          fi
           # ラベルを付けただけの実行では、push のときに走らせたテストを繰り返さない
           if [ "$ACTION" = labeled ]; then
             code=false
             apple=false
+            iphone_e2e=false
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "apple=$apple" >> "$GITHUB_OUTPUT"
           echo "ui=$ui" >> "$GITHUB_OUTPUT"
+          echo "iphone_e2e=$iphone_e2e" >> "$GITHUB_OUTPUT"
 
   check:
     needs: changes
@@ -252,6 +272,91 @@ jobs:
           marker="<!-- apple-screenshots-$PLATFORM -->"
           body="$marker
           $TITLE アプリの画面のスクリーンショット（${SHA}）: [screenshots-$PLATFORM.html](${URL})"
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body"
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -f body="$body"
+          fi
+
+  # iPhone のアプリを iOS のシミュレーターで動かす E2E テスト（e2e と @e2e-dev/mobile、apps/apple/e2e、Issue #75）。
+  # 結果と撮った画面を PR で見られるようにする（Web の E2E と同じ形）。いつ走るかは changes の iphone_e2e
+  iphone-e2e:
+    needs: changes
+    if: needs.changes.outputs.iphone_e2e == 'true'
+    runs-on: macos-26
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      # スクリーンショットへのリンクを PR にコメントする
+      pull-requests: write
+    steps:
+      # このジョブは push しないので、トークンを git の設定に残さない
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          echo "::notice title=Xcode::$xcode"
+      - run: brew install xcodegen
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          node-version: "24"
+          cache: true
+      - env:
+          IPHONE_SIMULATOR: iPhone 17
+        run: sh apps/apple/scripts/e2e.sh
+      # 結果の要約を実行結果の画面に出す
+      - if: always()
+        run: |
+          if [ -f apps/apple/e2e/.e2e/summary.md ]; then cat apps/apple/e2e/.e2e/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+      # 失敗したテストの trace（.e2e/results/<テスト>/trace.md）と撮った画面を残す
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: iphone-e2e-results
+          path: apps/apple/e2e/.e2e/
+          include-hidden-files: true
+          retention-days: 14
+      # 1枚も撮る前に落ちたときは、一覧を作らず、PR のコメントも空の一覧で書き換えない
+      - id: shots
+        if: ${{ !cancelled() }}
+        run: |
+          if ls apps/apple/e2e/.e2e/screenshots/*.png >/dev/null 2>&1; then echo "taken=true" >> "$GITHUB_OUTPUT"; fi
+      # 一覧の HTML は Web の E2E と同じスクリプトで作る
+      - if: ${{ !cancelled() && steps.shots.outputs.taken == 'true' }}
+        run: node apps/web/scripts/screenshot-gallery.ts apps/apple/e2e/.e2e/screenshots apps/apple/e2e/.e2e/screenshots-iphone-e2e.html "nanaichi の iPhone アプリの画面（e2e）"
+      - id: screenshots
+        if: ${{ !cancelled() && steps.shots.outputs.taken == 'true' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          path: apps/apple/e2e/.e2e/screenshots-iphone-e2e.html
+          archive: false
+          include-hidden-files: true
+          retention-days: 14
+      - if: ${{ !cancelled() && steps.screenshots.outputs.artifact-url != '' }}
+        env:
+          URL: ${{ steps.screenshots.outputs.artifact-url }}
+        run: |
+          {
+            echo "## iPhone のアプリの画面のスクリーンショット（e2e）"
+            echo
+            echo "[画面の一覧（screenshots-iphone-e2e.html）]($URL)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # PR ごとに1件のコメントを更新し続ける。Dependabot の PR ではトークンが読み取り専用なので、失敗しても E2E の結果にしない
+      - if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.screenshots.outputs.artifact-url != '' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          URL: ${{ steps.screenshots.outputs.artifact-url }}
+        run: |
+          marker="<!-- iphone-e2e-screenshots -->"
+          body="$marker
+          iPhone アプリの画面のスクリーンショット（e2e、${SHA}）: [screenshots-iphone-e2e.html](${URL})"
           id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body"

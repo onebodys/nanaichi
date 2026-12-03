@@ -21,7 +21,7 @@ struct LaunchConfiguration {
     static func current() -> LaunchConfiguration {
         let thisDevice = ThisDevice.running
         #if DEBUG
-            if let debug = debugConfiguration(ProcessInfo.processInfo.environment, thisDevice: thisDevice) { return debug }
+            if let debug = debugConfiguration(ProcessInfo.processInfo.debugLaunchEnvironment, thisDevice: thisDevice) { return debug }
         #endif
         let device = DeviceLaunch.standard
         return LaunchConfiguration(

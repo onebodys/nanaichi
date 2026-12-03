@@ -37,6 +37,9 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
     override init() {
         let launch = LaunchConfiguration.current()
         let alertSettings = AlertSettingsStore()
+        #if DEBUG
+            let notificationsOff = ProcessInfo.processInfo.debugLaunchEnvironment["NANAICHI_NOTIFICATION"] == "0"
+        #endif
         let alert = PhaseAlertPlayer()
         device = DeviceBackend(location: launch.database, clock: launch.clock.now)
         let watch = WatchRelay()
@@ -49,7 +52,19 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
             let timer = TimerModel(
                 backend: backend, clock: launch.clock,
                 alert: alert, notifications: PhaseNotificationScheduler(clock: launch.clock),
-                alertSettings: { alertSettings.settings },
+                alertSettings: {
+                    #if DEBUG
+                        // `NANAICHI_NOTIFICATION` が `0` なら、通知を出さない設定として読み、開始したときに通知の許可を求めない。
+                        // iPhone の e2e（`apps/apple/e2e`）は、許可を求める OS の画面が出ている間は画面を読めず、許可の操作も
+                        // 安定しないので、これで始める。端末の設定には書かない
+                        if notificationsOff {
+                            var settings = alertSettings.settings
+                            settings.notification = false
+                            return settings
+                        }
+                    #endif
+                    return alertSettings.settings
+                },
                 // 前にいないとき（Watch の頼みで裏で起動した、など）は、アプリが音を鳴らせないので通知に任せて始める。
                 // 裏に回る知らせ（scenePhase）は、裏で起動したときには来ない
                 alertsHandedOver: UIApplication.shared.applicationState != .active)
@@ -80,7 +95,7 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         Task { [model, device] in
             #if DEBUG
                 await runSelfCheckIfAsked()
-                await applyDebugAdvanceMode(ProcessInfo.processInfo.environment, to: device)
+                await applyDebugAdvanceMode(ProcessInfo.processInfo.debugLaunchEnvironment, to: device)
             #endif
             model.start()
         }
@@ -160,7 +175,7 @@ final class PhoneServices: RecordStoreServices {
 private func reusesSavedRecordStoreTags(_ database: DeviceDatabaseLocation) -> Bool {
     if case .inMemory = database { return false }
     #if DEBUG
-        if ProcessInfo.processInfo.environment["NANAICHI_RESET_DATABASE"] == "1" { return false }
+        if ProcessInfo.processInfo.debugLaunchEnvironment["NANAICHI_RESET_DATABASE"] == "1" { return false }
     #endif
     return true
 }
@@ -168,7 +183,7 @@ private func reusesSavedRecordStoreTags(_ database: DeviceDatabaseLocation) -> B
 /// XCUITest がダークの見た目を撮るための明るさ（`NANAICHI_APPEARANCE`）。デバッグのビルドにだけある
 private func debugColorScheme() -> ColorScheme? {
     #if DEBUG
-        switch ProcessInfo.processInfo.environment["NANAICHI_APPEARANCE"] {
+        switch ProcessInfo.processInfo.debugLaunchEnvironment["NANAICHI_APPEARANCE"] {
         case "Dark": return .dark
         case "Light": return .light
         default: return nil

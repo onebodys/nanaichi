@@ -1,0 +1,13 @@
+{
+  "name": "apple-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:e2e": "sh ../scripts/e2e.sh"
+  },
+  "devDependencies": {
+    "@e2e-dev/mobile": "catalog:",
+    "e2e": "catalog:"
+  }
+}
