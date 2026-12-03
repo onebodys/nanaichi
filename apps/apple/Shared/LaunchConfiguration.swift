@@ -72,13 +72,20 @@ extension ThisDevice {
     }
 
     extension AccountGateway {
-        /// サーバーの代わりに、メモリのこの端末の記録先をアカウントの記録先として使う。UI テストがアカウントの画面を撮るため
+        /// サーバーの代わりに、メモリのこの端末の記録先をアカウントの記録先として使う。UI テストがアカウントの画面を撮るため。
+        /// どのログインが始まったかを UI テストが見分けられるよう、Apple でログインすると Apple のメールアドレス
+        /// （メールを非公開にしたときの中継のアドレス）を、Google でログインしたときと起動したときは owner@example.com を答える
         fileprivate static func stub(clock: AppClock) -> AccountGateway {
-            @Sendable func signedIn() -> SignedIn {
-                SignedIn(
+            @Sendable func signedIn(_ provider: SignInProvider) -> SignedIn {
+                let email =
+                    switch provider {
+                    case .apple: "owner@privaterelay.appleid.com"
+                    case .google: "owner@example.com"
+                    }
+                return SignedIn(
                     backend: DeviceBackend(location: .inMemory, clock: clock.now),
                     tasks: StubTaskBackend(clock: clock.now),
-                    user: { .success(AccountUser(name: "nanaichi のテスト", email: Sensitive("owner@example.com"))) },
+                    user: { .success(AccountUser(name: "nanaichi のテスト", email: Sensitive(email))) },
                     // サーバーの代わりに、どのセッションも取り込んだと答える（アカウントの記録先には書かない）
                     sendImportBatch: { batch in
                         .success(
@@ -87,7 +94,9 @@ extension ThisDevice {
                     },
                     signOut: {}, forget: {})
             }
-            return AccountGateway(restore: { _ in .signedIn(signedIn()) }, signIn: { _, _ in .signedIn(signedIn()) })
+            return AccountGateway(
+                restore: { _ in .signedIn(signedIn(.google)) },
+                signIn: { provider, _ in .signedIn(signedIn(provider)) })
         }
     }
 
