@@ -25,6 +25,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   await harness.dispose();
 });
 
@@ -57,6 +58,41 @@ describe("ネイティブアプリのログインを始める", () => {
 
     expect(response.status).toBe(302);
     expect(new URL(response.headers.get("location") ?? "").host).toBe("accounts.google.com");
+  });
+
+  test("provider を付けずに開くと、Google のログインへ送る（Apple を選べる前のアプリ）", async () => {
+    const { challenge } = await newPkce();
+
+    const res = await request(
+      `/api/native-auth/start?code_challenge=${challenge}&code_challenge_method=S256`,
+      { redirect: "manual" },
+    );
+
+    expect(new URL(res.headers.get("location") ?? "").host).toBe("accounts.google.com");
+  });
+
+  test("知らないログイン先を provider に付けると 400 で、どこへも送らない", async () => {
+    const { challenge } = await newPkce();
+
+    const res = await request(
+      `/api/native-auth/start?code_challenge=${challenge}&code_challenge_method=S256&provider=github`,
+    );
+
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toBe("INVALID_REQUEST");
+  });
+
+  test("Apple を設定していないサーバーで Apple を選ぶと、流れの cookie を置かずにアプリへ SIGN_IN_FAILED を返す", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { challenge } = await newPkce();
+
+    const res = await request(
+      `/api/native-auth/start?code_challenge=${challenge}&code_challenge_method=S256&provider=apple`,
+      { redirect: "manual" },
+    );
+
+    expect(res.headers.get("location")).toBe("nanaichi://auth/callback?error=SIGN_IN_FAILED");
+    expect(res.headers.getSetCookie()).toEqual([]);
   });
 
   test("code_challenge_method が S256 でなければ 400 で、Google へは送らない", async () => {

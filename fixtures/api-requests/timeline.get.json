@@ -1,0 +1,15 @@
+{
+  "endpoint": "GET /api/timeline",
+  "requests": [
+    {
+      "name": "最新のページ",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/timeline"
+    },
+    {
+      "name": "前のページ",
+      "apps": ["Web", "iPhone", "Mac"],
+      "path": "/api/timeline?before=2026-11-30T00%3A26%3A00.000Z"
+    }
+  ]
+}

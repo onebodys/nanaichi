@@ -116,6 +116,19 @@ const clientBannedMessage =
 
 const recordStoreReaders = ["app-header.tsx", "settings-screen.tsx", "router.tsx"];
 
+/**
+ * 固定の時間を待たない（nanaichi/no-fixed-wait）を効かせるファイル。テストと、テストだけが使う土台・部品。
+ * `server/test-auth.ts` はテストの土台からも使うが、開発サーバーのテスト用のログインでも動くアプリのコードなので入れない
+ */
+const noFixedWaitFiles = [
+  "**/*.test.ts",
+  "**/*.test.tsx",
+  "apps/web/tests/**",
+  `${web}/testing/**`,
+  "**/*-test-harness.ts",
+  "**/*-test-flow.ts",
+];
+
 export default defineConfig({
   // 外部から取り込んだスキル、自動生成ファイル、design-taste-frontend スキルの作業ファイル（.taste-skill/）は検査しない
   fmt: {
@@ -222,6 +235,12 @@ export default defineConfig({
       {
         files: [`${web}/client/remote-backend.ts`],
         rules: { "no-restricted-globals": "off" },
+      },
+      // テストは固定の時間を待たない（AGENTS.md §1、Issue #132）。テストの土台や E2E の部品も含める。
+      // 検査の対象になるファイルとならないファイルは lint/no-fixed-wait-scope.test.ts で確かめる
+      {
+        files: noFixedWaitFiles,
+        rules: { "nanaichi/no-fixed-wait": "error" },
       },
     ],
     // 警告が残っていると新しい警告に気づけないので、警告があれば vp check を落とす（Issue #125）

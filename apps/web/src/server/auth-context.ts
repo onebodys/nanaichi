@@ -29,6 +29,22 @@ export const authConfigFor = (c: Context<AppEnv>): AuthConfig => {
 };
 
 /**
+ * Better Auth に `socialProviders.apple` を載せるリクエストか。
+ *
+ * Better Auth はインスタンスの初期化時に `socialProviders.apple()` を毎回待つ。セッションの確かめだけの
+ * `/api/me` や `/.well-known/*` でも組み立てると、設定不備や鍵破損のときに Apple と無関係な全リクエストで
+ * `console.error` が出続け、通常時も毎回鍵の読み込みと署名が走る。Apple のログインに関わる経路だけに絞る
+ */
+const needsAppleProvider = (requestUrl: string): boolean => {
+  const url = new URL(requestUrl);
+  return (
+    url.pathname === "/api/auth/sign-in/social" ||
+    url.pathname === "/api/auth/callback/apple" ||
+    (url.pathname === "/api/native-auth/start" && url.searchParams.get("provider") === "apple")
+  );
+};
+
+/**
  * リクエストに紐づく Better Auth のインスタンスを返す。
  *
  * 同じリクエスト内では1つを使い回し、アダプタの初期化を繰り返さない。
@@ -39,7 +55,11 @@ export const authFor = (c: Context<AppEnv>): Auth => {
     return cached;
   }
 
-  const auth = createAuth(authConfigFor(c), resolveBaseURL(c.req.url));
+  const config = authConfigFor(c);
+  const auth = createAuth(
+    needsAppleProvider(c.req.url) ? config : { ...config, apple: { kind: "Unconfigured" } },
+    resolveBaseURL(c.req.url),
+  );
   c.set("auth", auth);
   return auth;
 };

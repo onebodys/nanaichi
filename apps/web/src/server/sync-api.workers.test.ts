@@ -9,6 +9,7 @@ import {
   prepareDatabase,
   request,
   resetStorage,
+  listenSync,
   shownSessionId,
   signInAs,
 } from "./workers-test-harness.ts";
@@ -53,7 +54,7 @@ const upgrade = (h: Headers, origin: string | null = ORIGIN) =>
     },
   });
 
-/** 同期の WebSocket を開き、届いた文字列を順にためる（1つのタブ・端末にあたる） */
+/** 同期の WebSocket を開き、届いた同期メッセージを順にためる（1つのタブ・端末にあたる） */
 const connect = async (h: Headers = headers) => {
   const res = await upgrade(h);
   expect(res.status).toBe(101);
@@ -63,11 +64,7 @@ const connect = async (h: Headers = headers) => {
   }
   ws.accept();
   opened.push(ws);
-  const received: Array<string> = [];
-  ws.addEventListener("message", (event) => {
-    received.push(typeof event.data === "string" ? event.data : "(binary)");
-  });
-  return { ws, received };
+  return listenSync(ws);
 };
 
 /** 画面と同じく、届いた文字列を JSON にしてからスキーマで検証する */
@@ -77,9 +74,6 @@ const decode = (data: string | undefined) =>
 /** 届くまで待つ。WebSocket のメッセージは HTTP の応答より後に届くことがある */
 const waitFor = async (received: Array<string>, count: number) =>
   eventually(() => expect(received.length).toBeGreaterThanOrEqual(count));
-
-/** メッセージが届かないことを確かめるために、届くはずなら届くまでの時間だけ待つ */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 const withBody = (method: string, body: unknown): RequestInit => ({
   method,
@@ -131,12 +125,12 @@ describe("接続", () => {
   });
 
   test("ping を送ると pong が返る（切れたことに気づくため）", async () => {
-    const { ws, received } = await connect();
+    const { received, flush } = await connect();
 
-    ws.send("ping");
+    // flush は ping を送り、pong が返るまで待つ
+    await flush();
 
-    await waitFor(received, 1);
-    expect(received).toEqual(["pong"]);
+    expect(received).toEqual([]);
   });
 });
 
@@ -187,7 +181,7 @@ describe("セッションの同期", () => {
     const res = await operate("SkipBreak");
 
     expect(res.status).toBe(409);
-    await settle();
+    await phone.flush();
     expect(phone.received).toEqual([]);
   });
 
@@ -197,7 +191,7 @@ describe("セッションの同期", () => {
 
     await start();
 
-    await settle();
+    await othersPhone.flush();
     expect(othersPhone.received).toEqual([]);
   });
 
@@ -208,7 +202,7 @@ describe("セッションの同期", () => {
 
     await runDurableObjectAlarm(env.USER_DO.getByName(userId));
 
-    await settle();
+    await phone.flush();
     expect(phone.received).toEqual([]);
   });
 });
@@ -352,7 +346,7 @@ describe("タグの削除の同期", () => {
     );
 
     await waitFor(phone.received, 1);
-    await settle();
+    await phone.flush();
     expect(phone.received).toHaveLength(1);
     const message = decode(phone.received[0]);
     expect(Result.isSuccess(message) && message.value).toEqual({
@@ -370,7 +364,7 @@ describe("タグの削除の同期", () => {
       withBody("DELETE", { kind: "Detach" }),
     );
 
-    await settle();
+    await phone.flush();
     expect(phone.received).toEqual([]);
   });
 });

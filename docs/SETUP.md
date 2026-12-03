@@ -1,4 +1,4 @@
-# セットアップ（Google ログイン / Cloudflare）
+# セットアップ（Google・Apple のログイン / Cloudflare）
 
 nanaichi を動かすために、リポジトリの外で1度だけ必要な作業をまとめる。
 コード側の設定は `apps/web/wrangler.jsonc` と `apps/web/.dev.vars` に入っている。
@@ -65,6 +65,8 @@ pnpm cf secret put GOOGLE_CLIENT_ID
 pnpm cf secret put GOOGLE_CLIENT_SECRET
 pnpm cf secret put ALLOWED_EMAILS       # 例: me@example.com,partner@example.com
 ```
+
+Apple のログインを出すなら、7章の4つ（`APPLE_*`）もまとめて登録する。登録しなければ Apple のログインは出ず、ほかはそのまま動く。
 
 `ALLOWED_EMAILS` はメールアドレス（PII）なので `vars` ではなく secret にしている。
 `wrangler.jsonc` に書くとリポジトリに残ってしまう。
@@ -259,3 +261,66 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ASC_ISSUER_ID=<Issuer I
 1. 処理が終わり、ビルドが内部テスターのグループに入ると（自動配信がオフなら、グループに手で足す）、TestFlight のアプリにビルドが出る（内部テスターには審査なしで配られる）
 2. iPhone の TestFlight アプリで nanaichi を開き、「インストール」を押す。iPhone のアプリが入る
 3. ペアの Watch には Watch のアプリが自動で入る。入らなければ、iPhone の Watch アプリ →「マイウォッチ」→ nanaichi の「インストール」を押す
+
+## 7. Sign in with Apple（ADR 0036）
+
+Web（`/login`）と iPhone のアプリに「Appleでサインイン」を出すための、Apple Developer と Cloudflare の準備。
+1度だけ行う。4つの secret が登録されるまで、Apple のボタンを押すと「ログインを始められませんでした。」（アプリは「ログインできませんでした。」）になり、Google のログインはそのまま使える。
+
+### Apple Developer（オーナー）
+
+[Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list) で行う。チーム ID は `SBJFQKQZVC`（`apps/apple/project.yml`）。
+
+1. **App ID で Sign in with Apple を有効にする**: Identifiers の `app.nanaichi.ios` を開き、Capabilities の「Sign In with Apple」にチェックを入れ、「Enable as a primary App ID」のまま保存する。
+   アプリは純正の Apple のボタンを使わず、ブラウザの画面で Apple のログインを開くので、アプリの entitlements は変えない。この App ID は、下の Services ID とキーをまとめる「主の App ID」として使う
+   - Capability を変えて保存すると、既存の App Store 向けプロビジョニングプロファイル（`nanaichi App Store app.nanaichi.ios`）が **Invalid** になる。あとで TestFlight に上げる（6章の `sh scripts/testflight.sh`）前に、developer.apple.com の Profiles で Invalid になったそのプロファイルを消しておく（残したままだと同名のプロファイルを作ろうとして失敗する。ローカルの `~/Library/Developer/Xcode/UserData/Provisioning Profiles/` に古い `.mobileprovision` が残って書き出しで引っかかるときはそちらも消す）
+2. **Web 用の Services ID を作る**: Identifiers の「+」→「Services IDs」。Description は `nanaichi Web` など、Identifier は `app.nanaichi.web` などにする（**これが `APPLE_CLIENT_ID`**）。
+   作ったら開いて「Sign In with Apple」にチェックを入れ、「Configure」で次を登録してモーダルを Save する。**戻った親画面でも「Continue」→「Save」を押す**（押さないと Return URL が保存されない）
+   - Primary App ID: `app.nanaichi.ios`
+   - Domains and Subdomains: `nanaichi.app`
+   - Return URLs: `https://nanaichi.app/api/auth/callback/apple`（1文字でも違うと Apple の画面で `invalid_request` になる）
+
+   Apple は戻り先に localhost や http を登録できないので、ローカルの開発サーバーと PR のプレビューでは Apple のログインは通らない
+
+3. **キー（.p8）を作る**: Keys の「+」。名前は `nanaichi Sign in with Apple` など。「Sign in with Apple」にチェックを入れ、「Configure」で Primary App ID に `app.nanaichi.ios` を選んで保存し、Register する。
+   表示される **Key ID**（10 文字、**これが `APPLE_KEY_ID`**）を控え、`AuthKey_<Key ID>.p8` をダウンロードする。**ダウンロードは1回しかできない**。.p8 はリポジトリに入れず、1Password などに保管する
+
+### secret の登録
+
+4つを1回でまとめて入れる。`pnpm cf secret put` で1つずつ入れると、入れている途中の版（4つがそろっていない版）がデプロイされ、
+そのあいだは Apple のログインが出ず、足りない項目のエラーがログに出る（Google のログインとセッションは止まらない。ADR 0036）。
+`secret bulk` は標準入力の JSON をまとめて1つの版にする。.p8 の中身は `jq --rawfile` で改行ごと JSON の文字列にするので、ファイルに書き出さずに済む。
+
+```bash
+jq -n \
+  --arg clientId app.nanaichi.web \
+  --arg teamId SBJFQKQZVC \
+  --arg keyId <Key ID> \
+  --rawfile privateKey ~/Downloads/AuthKey_<Key ID>.p8 \
+  '{APPLE_CLIENT_ID: $clientId, APPLE_TEAM_ID: $teamId, APPLE_KEY_ID: $keyId, APPLE_PRIVATE_KEY: $privateKey}' \
+  | pnpm cf secret bulk
+```
+
+- `clientId` は2で作った Services ID、`keyId` は3の Key ID に置き換える
+- 入ったかは `pnpm cf secret list` で `APPLE_CLIENT_ID`・`APPLE_TEAM_ID`・`APPLE_KEY_ID`・`APPLE_PRIVATE_KEY` の4つがあるかで確かめる（値は表示されない）
+- 入れ終えたら、ダウンロードフォルダの .p8 を消す
+- Apple の client secret（半年で切れる JWT）は、サーバーがこの鍵からリクエストごとに作る。作り直して入れ直す作業はない
+- やめるときも4つを1回で消す: `jq -n '{APPLE_CLIENT_ID: null, APPLE_TEAM_ID: null, APPLE_KEY_ID: null, APPLE_PRIVATE_KEY: null}' | pnpm cf secret bulk`
+- キーを作り直したら（漏れたときなど）、新しい Key ID と .p8 で同じコマンドをもう一度流し、古いキーを Keys で Revoke する
+
+### 本番で確かめる
+
+1. 許可リストで断られること（先に行う）: まだ nanaichi に入ったことのない Apple アカウントで「Appleでサインイン」を押し、Apple の画面で「メールを非公開」を選ぶ。
+   `/login` に「このメールアドレスでは登録できません。」が出る（中継用のアドレスは許可リストに無いので、別の人として断る）。断ったときは nanaichi にユーザーもつながりも残らない
+   - 2で同じ Apple アカウントを使うなら、Apple の設定（Apple アカウント →「Apple でサインイン」→ nanaichi →「使用を停止」）で止める。次のサインインで、またメールの選び方を聞かれる
+   - **一度 nanaichi に入れた（つながった）Apple アカウントは、この確かめに使えない**。「使用を停止」しても Apple がその人に振る ID は変わらず、
+     nanaichi は先にその ID でつながったアカウントを探すので、メールを非公開にしても前のアカウントでログインしてしまう
+2. Web: `https://nanaichi.app/login` で「Appleでサインイン」を押す。Apple の画面で、Google のログインと同じメールアドレスの Apple アカウントでサインインし、メールは「共有」を選ぶ。
+   ホームに戻り、Google でログインしていたときと同じ記録（スタッツ・タイムライン）が見えれば、同じアカウントにつながっている
+3. iPhone: 手順 1 で Invalid になったプロファイルを developer.apple.com の Profiles で消してから、この変更を入れたビルドを TestFlight で入れ（6章）、アカウントの画面で「Appleでサインイン」を押す。Apple のログインを終えるとアカウントの画面にメールアドレスが出て、Web と同じ記録が同期される
+4. 失敗したら `pnpm cf tail` でログを見る
+   - Apple の画面に `invalid_request` などが出て先へ進めない: Services ID（`APPLE_CLIENT_ID`）と Return URL（親画面の Continue → Save まで終えたか）を確かめる
+   - Apple の画面のあとで「ログインできませんでした。」になり、ログに `Failed to parse state`（Web は `?error=state_mismatch`、iPhone は `SIGN_IN_FAILED`）がある: Apple からのフォームの POST → 302 → GET で Better Auth の state の cookie（`SameSite=Lax`、期限 5 分）が載らなかった。時間が空きすぎた・別のブラウザで戻った以外では、Safari / WebKit の実機や `ASWebAuthenticationSession` がリダイレクトの連なりで cookie を落とした可能性がある
+   - Apple の画面のあとで「ログインできませんでした。」になり、ログに `Failed to validate authorization code` がある: Apple が client secret を断った。チーム ID・Key ID・Services ID と、キーの Primary App ID を確かめる
+   - ログに `Apple の client secret を作れないので、Apple のログインを出さない` がある: `APPLE_PRIVATE_KEY` に .p8 の中身がそのまま入っていない。上のコマンドで入れ直す
+   - ログに `Apple のログインの設定が読み込めないので、Apple のログインを出さない` がある: 4つのうち足りないか形が違うものがある（`problem` に項目が出る）。上のコマンドで4つを入れ直す

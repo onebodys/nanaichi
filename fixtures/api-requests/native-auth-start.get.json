@@ -1,0 +1,11 @@
+{
+  "endpoint": "GET /api/native-auth/start",
+  "signedIn": false,
+  "requests": [
+    {
+      "name": "ログインの入口を開く",
+      "apps": ["iPhone", "Mac"],
+      "path": "/api/native-auth/start?code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256"
+    }
+  ]
+}

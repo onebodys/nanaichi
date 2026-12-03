@@ -19,11 +19,14 @@ kamae は「推奨であって厳格なルールではない」と書いてい�
   - オーナーが確かめる手順（どの画面で何をすると何が起きるか）。CI が PR にコメントするプレビューの URL で試せる手順にする。プレビューにないもの（ログイン、同期、MCP）は、マージのあとに本番で確かめる手順として分けて書く（ADR 0025）
   - 検証できなかったこと・未確認のこと
 - **domain / workflows を変えたらミューテーションテストの差分を回す**: `apps/web/src/domain/` か `apps/web/src/workflows/` のコードを変えたら、作業の終わりに `mutation-test` スキル（`.agents/skills/mutation-test`）に従って差分だけを回す。生き残ったミュータントは、テストで殺すか、等価ミュータントとして理由つきで記録する。CI も PR の差分を回して Step Summary に生き残りを出すが、落とさないので、片付けるのはエージェントの仕事。
-- **Apple のアプリの UI テストは、手元では関係するテストだけを流す**: `sh apps/apple/scripts/ui-test.sh <mac|iphone|watch> <クラス>[/<メソッド>]` で絞り、全部は CI（PR の `ui-test` ラベル）で確かめる。UI テストを足したり変えたりしたら、そのテストを手元で続けて3回流し、すべて通ってから PR にする（3つ目の引数に `3`。1回でも落ちれば失敗）。Mac と iPhone の UI テストの待つ・確かめる・やり直すは `apps/apple/UITestSupport/` のヘルパーを使い、画面を変える操作は `tap`/`click(_:until:)` で効いたことを確かめる。使い方は [`docs/E2E.md`](./docs/E2E.md) の「Mac と iPhone のアプリの画面を確かめる」。
+- **Apple のアプリの UI テストは、手元では関係するテストだけを流す**: `sh apps/apple/scripts/ui-test.sh <iphone|iphone-se|watch> <クラス>[/<メソッド>]` で絞り、全部は CI（PR の `ui-test` ラベル）で確かめる。UI テストを足したり変えたりしたら、そのテストを手元で続けて3回流し、すべて通ってから PR にする（3つ目の引数に `3`。1回でも落ちれば失敗）。iPhone の UI テストの待つ・確かめる・やり直すは `apps/apple/UITestSupport/` のヘルパーを使い、画面を変える操作は `tap(_:until:)` で効いたことを確かめる。使い方は [`docs/E2E.md`](./docs/E2E.md) の「Apple のアプリの画面を確かめる」。
+- **Mac のアプリは凍結中**（ADR 0035）: 機能を足さず、UI テストも手元と CI で流さない。CI の `apple` ジョブがビルドできることだけを確かめるので、落ちたらその PR でビルドを通す。
 - **テストを仕様として読めるようにする**: ドメインとワークフローのテスト名は日本語で、`GLOSSARY.md` の用語を使った場面として書く（例: `集中中に中断すると不成立セットになり待機に戻る`）。テスト一覧がそのまま仕様の確認リストになるようにする。
 - **認証が絡む API はローカルの結合テストで確かめる**: `apps/web/src/server/auth-test-harness.ts` が miniflare の D1 と Better Auth の `testUtils` でログイン済みのセッションを作る。Cloudflare や Google に繋がずに `vp test` だけで検証できるので、`/api/*` にエンドポイントを足したら未ログイン（401）とログイン済みの振る舞いをこれでテストする。
   - UserDO（Durable Object）を通る API は Node では動かせないので、`*.workers.test.ts` に書き、`@cloudflare/vitest-plugin` で Workers ランタイムの上で動かす（`vitest.workers.config.ts`、土台は `apps/web/src/server/workers-test-harness.ts`）。時刻は `vi.setSystemTime` で進め、alarm は `runDurableObjectAlarm` で鳴らす。
 - **Issue の完了条件を満たしたことを示す**: PR は対応する Issue の完了条件を1つずつ、どう満たしたかに対応づける。
+- **テストは固定の時間を待たない**: 届いたこと・終わったことを待つか、時計を持たない偽物に替える。
+  - この制約は TS のテストでは Oxlint の `nanaichi/no-fixed-wait` で**機械的に検査**する。Swift の UI テストの検査は #153 で足す。
 - **flaky はその場で Issue にする**: テストがたまに落ちたら、作業と関係がなくても「無関係だから流す」で終わらせない。流し直して通っても、再試行で通っても同じ。Issue にはテスト名、落ちたときの出力、再現の頻度を書く。CI で再試行で通ったテストは、Step Summary の見出しに flaky の件数が出て、折りたたみの中に落ちたステップが出る（`docs/E2E.md`）。
 
 ## 2. ユースケースは ROP で読めるように書く
@@ -94,6 +97,12 @@ kamae はフロントエンドを対象外にしているため、ここで補�
 - 画面は `fetch` を直接呼ばず、`client/remote-backend.ts` の通信層（fetch → スキーマ検証 → byethrow の Result）を通す。失敗は `BackendError`（`domain/backend.ts`。通信できない `Unreachable`、断られた `Rejected`、応答の形が違う `Broken` など）で、画面は `kind` で扱いを決める。
   - この制約は Oxlint の `no-restricted-globals` で**機械的に検査**する。ほかのファイルの通信（`client/task-api.ts` など）は、`client/remote-backend.ts` の `requestApi` を通す。
 - エンドポイントを足したら、スキーマを `domain/` に、関数を `client/remote-backend.ts` に足し、「実際の応答がスキーマに合う」ことを結合テスト（`*.workers.test.ts` など）で、「通信層が Result で返す」ことを `client/remote-backend.test.ts` で確かめる。
+
+### 前の版のアプリのリクエストを断らない（ADR 0034）
+
+- API の要求を厳しくする変更（項目を必須にする、受け付ける値を狭める、形を変えるなど）は、前の版のアプリが送るリクエストを断らない形で入れる。新しい項目は省略可で足し、省いたときの振る舞いを決める。
+- アプリが送るリクエストの例を、エンドポイントごとに `fixtures/api-requests/` に置く。リクエストの形を足したり変えたりしたら、前の形の例を消さずに残し、新しい形の例を足す。
+  - `server/previous-app-requests.workers.test.ts` が、例をすべて送って断られないことと、アプリが送るエンドポイントに例があることを**機械的に検査**する。
 
 ## 6. 用語とコードの対応
 

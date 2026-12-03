@@ -1,0 +1,15 @@
+{
+  "endpoint": "POST /api/native-auth/token",
+  "signedIn": false,
+  "requests": [
+    {
+      "name": "コードをトークンに引き換える",
+      "apps": ["iPhone", "Mac"],
+      "path": "/api/native-auth/token",
+      "body": {
+        "code": "Xz3kQp7RmV2nLc9TfWb4Hs",
+        "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+      }
+    }
+  ]
+}

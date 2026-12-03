@@ -3,10 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
-  # labeled: PR に ui-test のラベルを付けたら、Mac と iPhone のアプリの UI テストを走らせる（apple-ui）
+  # labeled: PR に ui-test のラベルを付けたら、iPhone と Watch のアプリの UI テストを走らせる（apple-ui）。
+  # Mac のアプリは凍結中で、UI テストを流さない（ADR 0035）
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-  # Mac と iPhone のアプリの UI テストを手で走らせる（Actions の画面の Run workflow）
+  # iPhone と Watch のアプリの UI テストを手で走らせる（Actions の画面の Run workflow）
   workflow_dispatch:
 
 # 同じ PR に続けて push したら、古い実行を取り消す（macOS のランナーの分数を無駄にしないため）。
@@ -49,13 +50,14 @@ jobs:
                 code=false
                 echo "::notice title=ドキュメントだけの変更::テスト・ビルド・E2E を飛ばし、ADR の番号の検査と言い換えの検査と vp check（書式・lint・型）だけを走らせます。"
               fi
-              # Swift のテストは、Swift のコードかゴールデンケース（TS のテストが書き出す）が変わったときだけ走らせる
+              # apple ジョブ（Swift のテストと Mac のアプリのビルド）は、Swift のコードかゴールデンケース（TS のテストが書き出す）か
+              # ワークフローが変わったときだけ走らせる
               if ! echo "$files" | grep -qE '(^apps/apple/|^fixtures/golden/|^\.github/workflows/)'; then
                 apple=false
               fi
             fi
           fi
-          # Mac と iPhone のアプリの UI テスト（XCUITest）は macOS のランナーで長くかかるので、Swift のコードが変わっていて、
+          # iPhone と Watch のアプリの UI テスト（XCUITest）は macOS のランナーで長くかかるので、Swift のコードが変わっていて、
           # 手で走らせたか、PR に ui-test のラベルがあるときだけ走らせる（docs/E2E.md）
           ui=false
           if [ "$apple" = true ]; then
@@ -144,13 +146,14 @@ jobs:
         working-directory: apps/web
         run: node scripts/mutation-summary.ts .mutator/agent.json >> "$GITHUB_STEP_SUMMARY"
 
-  # Apple のネイティブアプリ（apps/apple、ADR 0028）。ドメインがゴールデンケースで TS と一致することを確かめる。
+  # Apple のネイティブアプリ（apps/apple、ADR 0028）。ドメインがゴールデンケースで TS と一致することと、
+  # 凍結中の Mac のアプリがビルドできること（ADR 0035）を確かめる。
   # macOS のランナーは Linux より遅く高いので、Swift のコードかゴールデンケースが変わったときだけ走らせる
   apple:
     needs: changes
     if: needs.changes.outputs.apple == 'true'
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -162,9 +165,18 @@ jobs:
           echo "::notice title=Xcode::$xcode"
       - working-directory: apps/apple/NanaichiKit
         run: swift test
+      # Mac のアプリは凍結中で UI テストを流さないので、NanaichiKit を変えて壊れたことにだけ気づけるよう、
+      # ビルドできるかを確かめる（ADR 0035）。署名はしない
+      - run: brew install xcodegen
+      - name: Mac のアプリのビルド
+        working-directory: apps/apple
+        run: |
+          xcodegen generate --quiet
+          xcodebuild build -project Nanaichi.xcodeproj -scheme Nanaichi -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO -quiet
 
-  # Mac と iPhone のアプリの画面を XCUITest で動かし、撮った画面を PR にコメントする（Web の E2E と同じ形）。
-  # 手で走らせたときか、PR に ui-test のラベルがあるときだけ（changes の ui）
+  # iPhone と Watch のアプリの画面を XCUITest で動かし、撮った画面を PR にコメントする（Web の E2E と同じ形）。
+  # 手で走らせたときか、PR に ui-test のラベルがあるときだけ（changes の ui）。
+  # Mac のアプリは凍結中なので流さない（ADR 0035。ビルドだけを apple ジョブで確かめる）
   apple-ui:
     needs: changes
     if: needs.changes.outputs.ui == 'true'
@@ -180,9 +192,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: mac
-            out: .uitest
-            title: Mac
           # iPhone のタイマーの画面は、iPhone 17 といちばん小さい iPhone SE でスクロールせずに収まるかを確かめる（Issue #121）。
           # SE では収まるかのテスト（PhoneLayoutTests）だけを流す
           - platform: iphone
@@ -240,8 +249,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           TITLE: ${{ matrix.title }}
         run: |
-          # Mac のコメントの印は、iPhone を足す前と同じにして、前からあるコメントを書き換え続ける
-          if [ "$PLATFORM" = mac ]; then marker="<!-- apple-screenshots -->"; else marker="<!-- apple-screenshots-$PLATFORM -->"; fi
+          marker="<!-- apple-screenshots-$PLATFORM -->"
           body="$marker
           $TITLE アプリの画面のスクリーンショット（${SHA}）: [screenshots-$PLATFORM.html](${URL})"
           id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
