@@ -94,8 +94,8 @@ type Node = Readonly<{
  *
  * - 操作: `operateSession` と同じく `Session.operate` で判断する
  * - 記入: `writeJournalEntry` は終了していないセッションにだけ書ける
- * - 録音から来た記入: `writeJournalEntry` は `JournalEntry.writeRecorded` で判断し、録音した時刻（受け付けた時刻より
- *   後なら受け付けた時刻）で書く。終了したセッションにも書ける（ADR 0031）。記録先は記入の時刻を時刻の順に読む
+ * - 録音から来た記入: `writeJournalEntry` は `JournalEntry.writeRecorded` で判断し、録音した時刻（開始より前なら開始の時刻、
+ *   受け付けた時刻より後なら受け付けた時刻）で書く。終了したセッションにも書ける（ADR 0031）。記録先は記入の時刻を時刻の順に読む
  * - 進め方の変更: `changeAdvanceMode` は同じ進め方なら記録しない。進行中のセッションの計算に加わる
  */
 const record = (session: Session, command: Command, now: Date): Session | undefined => {

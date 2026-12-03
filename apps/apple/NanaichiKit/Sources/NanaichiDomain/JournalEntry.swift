@@ -127,7 +127,9 @@ public struct JournalEntry: Hashable, Sendable {
     /// - 受け付けた時刻 `now` にセッションが終わっていても、録音した時刻が終了の時刻以前なら書く。終了の時刻は動かさない
     /// - 録音した時刻が終了の時刻より後なら書けない。自動終了の終了の時刻は、最後の記入または操作の時刻
     /// - 終了の操作と同じミリ秒の録音は、終了のあととして書けない（同じ時刻なら操作を先に並べる、`deriveTimerState`）
-    /// - 録音した時刻が `now` より後（Watch の時計が進んでいた）なら、`now` に書く。記録の時刻を受け付けた時刻より後にしない
+    /// - Watch と記録先の時計のずれで、録音した時刻がセッションの開始より前なら開始の時刻に、`now` より後なら `now` に寄せて書く。
+    ///   記入をセッションを始める前に置かず、記録の時刻を受け付けた時刻より後にしない（開始の時刻より `now` を優先する）。
+    ///   開始と同じミリ秒に終了したセッションでは、開始の時刻に寄せると終了と同じミリ秒になるので書けない
     public static func writeRecorded(
         id: JournalEntryId, body: JournalEntryBody, tags: [TagName], session: Session, recordedAt: Instant,
         now: Instant
@@ -135,7 +137,7 @@ public struct JournalEntry: Hashable, Sendable {
         if case .ended(let ended) = session.stateAt(now), recordedAt > ended.endedAt {
             return .failure(RecordedAfterSessionEnded())
         }
-        let writtenAt = min(recordedAt, now)
+        let writtenAt = min(max(recordedAt, session.events.start.event.at), now)
         return write(
             id: id, body: body, tags: tags, sessionId: session.id, state: session.stateAt(writtenAt), now: writtenAt
         ).mapError { _ in RecordedAfterSessionEnded() }

@@ -348,7 +348,8 @@ public enum RecordingRefused: Error, Hashable, Sendable {
 /// 録音したときのセッションの記入として録音した時刻で書く。Watch が録音したときに見ていた記録先が、いまのものと違えば書かずに断る。
 /// 記録先は呼ぶたびに読み直して渡す（文字にするあいだにログイン・ログアウトしていることがある）。
 /// 開いているセッションに書くと自動終了の時刻が延びる。アカウントの記録先では同期の接続が裏で切れていることがあるので、
-/// 呼ぶ側（#74）は書いたあとに今の様子を読み直し、通知の予約と Watch に反映する（`answerWatch` と同じ）
+/// 呼ぶ側（#74）は書いたあとに今の様子を読み直し、通知の予約と Watch に反映する（`answerWatch` と同じ）。
+/// 反映するのは、記入したセッションが開いているときだけにする（終わったセッションへの記入で、iPhone の終了のまとめを消さない）
 public func writeWatchRecording(
     _ recording: WatchRecording, body: String, tags: [TagName], using backend: any Backend, recordStore: RecordStoreId
 ) async -> Result<JournalEntry, RecordingRefused> {

@@ -71,10 +71,6 @@
     "reason": "equivalent: ブランド名 \"SessionId\" は型だけのもので、valibot の出力の値は文字列のままなので、実行時にどの入力でも見分けられない",
     "where": "src/domain/session.ts:24:62 \"SessionId\" -> \"\""
   },
-  "9wggu3ksr8": {
-    "reason": "equivalent: recordedAt と now が同じ時刻なら、どちらを選んでも書いた時刻と更新時刻は同じミリ秒の Date になり、記入の値で見分けられない",
-    "where": "src/domain/journal-entry.ts:193:7 input.recordedAt.getTime() > input.now.getTime() -> input.recordedAt.getTime() >= input.now.getTime()"
-  },
   "br9yi4f5lm": {
     "reason": "equivalent: v.brand の名前は型の印だけで、実行時の検証にも出力にも使われない。どんな入力でも結果は変わらない",
     "where": "src/domain/session-event.ts:46:67 \"SessionEventId\" -> \"\""

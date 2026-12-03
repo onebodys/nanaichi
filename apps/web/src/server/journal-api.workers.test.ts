@@ -306,6 +306,21 @@ describe("Watch の録音から来た記入", () => {
     expect((await timelineJson()).sessions[0]?.entries).toEqual([]);
   });
 
+  test("Watch の時計が遅れていて録音した時刻がセッションの開始より前なら、開始の時刻に書く", async () => {
+    await start();
+    const session = await shownSessionId(headers);
+    passTo(minutes(3));
+
+    const res = await record(minutes(-1), session);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      sessionId: session,
+      writtenAt: iso(minutes(0)),
+      writtenDuring: { kind: "Focus", round: 1, setNumber: 1 },
+    });
+  });
+
   test("録音したときのセッションが記録にない録音は 404 で断る", async () => {
     await start();
     passTo(minutes(5));

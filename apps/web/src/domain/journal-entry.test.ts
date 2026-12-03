@@ -199,6 +199,16 @@ goldenCases(
       expected: written({ kind: "Focus", round: 2, setNumber: 2 }, at(40)),
     },
     {
+      name: "開始より前の録音は、開始の時刻に書く（Watch の時計が遅れていた）",
+      input: recording(sessionOf({ n: 0, startedAt: at(0) }), at(-1), at(3)),
+      expected: written({ kind: "Focus", round: 1, setNumber: 1 }, at(0)),
+    },
+    {
+      name: "開始と同時に終了したセッションに、開始より前の録音は書けない（開始の時刻に寄せると終了と同じ時刻になる）",
+      input: recording(endedAt(0), at(-1), at(5)),
+      expected: recordedAfterEnd,
+    },
+    {
       name: "受け付けた時刻より後の録音は、受け付けた時刻に書く（Watch の時計が進んでいた）",
       input: recording(sessionOf({ n: 0, startedAt: at(0) }), at(5), at(3)),
       expected: written({ kind: "Focus", round: 1, setNumber: 1 }, at(3)),
