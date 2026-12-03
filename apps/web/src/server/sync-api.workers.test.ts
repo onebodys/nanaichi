@@ -308,8 +308,7 @@ describe("Watch の録音から来た記入の同期", () => {
 
     await record(minutes(5), session);
 
-    await waitFor(phone.received, 1);
-    await settle();
+    await phone.flush();
     expect(phone.received.map((data) => JSON.parse(data).kind)).toEqual(["JournalEntrySaved"]);
   });
 
@@ -325,8 +324,7 @@ describe("Watch の録音から来た記入の同期", () => {
 
     await record(minutes(5), first);
 
-    await waitFor(phone.received, 1);
-    await settle();
+    await phone.flush();
     expect(phone.received.map((data) => JSON.parse(data).kind)).toEqual(["JournalEntrySaved"]);
   });
 });

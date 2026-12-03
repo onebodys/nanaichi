@@ -191,6 +191,7 @@ const segment = (path: string, n = 1): string =>
 
 const OperationSchema = v.looseObject({ kind: v.string() });
 const ShownSessionSchema = v.looseObject({ session: v.string() });
+const RecordingSchema = v.looseObject({ recording: v.looseObject({ session: v.string() }) });
 const ReassignSchema = v.looseObject({ kind: v.literal("Reassign"), to: v.string() });
 const ExchangeSchema = v.looseObject({ code: v.string(), code_verifier: v.string() });
 
@@ -214,7 +215,17 @@ const preparations: Readonly<Record<string, (example: Example) => Promise<Exampl
   },
   "POST /api/journal-entries": async (example) => {
     await startSession();
-    return example;
+    // 録音から来た記入の例は、録音したときのセッション（いま開いているもの）を添えたものとして送る
+    const recorded = v.safeParse(RecordingSchema, example.body);
+    return recorded.success
+      ? {
+          ...example,
+          body: {
+            ...recorded.output,
+            recording: { ...recorded.output.recording, session: await openSessionId() },
+          },
+        }
+      : example;
   },
   "PATCH /api/journal-entries/:id": async (example) => {
     await startSession();
