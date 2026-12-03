@@ -217,6 +217,11 @@ extension SQLiteRecords: SessionStore {
         try sessionId(Row.fetchOne(db, sql: "SELECT id FROM sessions WHERE ended_at IS NULL")).map(loadSession)
     }
 
+    func findSession(_ id: SessionId) throws -> Session? {
+        try sessionId(Row.fetchOne(db, sql: "SELECT id FROM sessions WHERE id = ?", arguments: [id.rawValue]))
+            .map(loadSession)
+    }
+
     func findSessionByEventId(_ eventId: SessionEventId) throws -> Session? {
         try sessionId(
             Row.fetchOne(db, sql: "SELECT session_id AS id FROM session_events WHERE id = ?", arguments: [eventId.rawValue])

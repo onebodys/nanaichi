@@ -19,15 +19,16 @@ description: セッションの記録（操作イベント・ジャーナル記�
 | 受け付けた記録は、そのあといつ計算し直しても状態になる | セッションが読めなくなり、すべての要求が 500 になる |
 | 完了セットの数は、状態とセットの結末で一致する | タイマーとまとめ・タイムライン・スタッツで数が食い違う |
 | 自動終了の時刻より前には自動終了せず、その時刻には終了している | `settleAutoEnd` が同じ過去の時刻に alarm を張り直し、鳴り続ける |
+| 終わったセッションに録音の記入を足しても、終わった時刻・終わり方・完了セットの数は変わらない | 終わったセッションが後から開き直り、タイムライン・スタッツが変わり、そのあとに始めた次のセッションと重なる |
 | 動いているフェーズの残り時間は 1 秒以上で、終わる時刻はいまより後 | 0:00 のまま止まって見える |
 
 ## 範囲と前提
 
-- **手数**: 開始のあと、既定で 3 回まで記録する（`vp test` で数秒）。`SESSION_HISTORY_DEPTH` で変えられる。4 で約 30 秒、5 で約 20 分かかる。
+- **手数**: 開始のあと、既定で 3 回まで記録する（`vp test` で約 5 秒）。`SESSION_HISTORY_DEPTH` で変えられる。4 で約 3 分かかる（録音から来た記入を足す前は約 30 秒）。5 は録音から来た記入を足してからは測っていない（足す前は約 20 分）。
 - **時間の進み**: 記録の間は 0ms（同じミリ秒）、1ms、1分、7分、58分のどれか。フェーズの長さ（集中7分・ジャーナル1分・休憩5分）と自動終了（58分）の境目にちょうど当たる。
   記録の時刻はいつも前の記録より後にしている（`domain/record-time.ts`、Issue #37）が、0ms は残す。それより前に記録したものと、取り込んだ記録（ADR 0020）には同じミリ秒が残りうるため。
-- **記録の種類**: 操作 7 種（Pause, Resume, Abort, RestartFocus, SkipBreak, Advance, End）、ジャーナル記入、進め方の変更（すべて自動・すべて手動・集中→ジャーナルだけ手動）。開始の前の進め方も同じ 3 つ。
-- **受け付け方**: ワークフローを通さず、ドメインの関数で同じ判断をする。操作は `Session.operate`（`operateSession` と同じ）。記入は終了していないセッションにだけ足す（`writeJournalEntry`）。進め方は、いまと同じなら記録しない（`changeAdvanceMode`）。終了したセッションには何も足さない（`loadOpenSession`）。
+- **記録の種類**: 操作 7 種（Pause, Resume, Abort, RestartFocus, SkipBreak, Advance, End）、ジャーナル記入、Watch の録音から来た記入（受け付けた時刻の 1ms・1分・7分・58分前に録音したもの、ADR 0031）、進め方の変更（すべて自動・すべて手動・集中→ジャーナルだけ手動）。開始の前の進め方も同じ 3 つ。
+- **受け付け方**: ワークフローを通さず、ドメインの関数で同じ判断をする。操作は `Session.operate`（`operateSession` と同じ）。記入は終了していないセッションにだけ足す（`writeJournalEntry`）。録音から来た記入は `JournalEntry.writeRecorded`（`writeJournalEntry` に `recording` を添えたとき）で判断し、書いた時刻を時刻の順に足す。終了したセッションにも足す。進め方は、いまと同じなら記録しない（`changeAdvanceMode`）。終了したセッションには、録音から来た記入のほかは何も足さない（`loadOpenSession`）。
 - **計算し直す時刻**: 記録した時刻から 0ms・1ms・1分・7分・13分・58分・120分あと。
 
 ### 範囲の外
@@ -68,38 +69,40 @@ SESSION_HISTORY_DEPTH=4 pnpm exec vp test run src/domain/session-history.check.t
 ### 本物の不具合か、検査の誤りか
 
 1. `trace` を `timer-state.test.ts` の `deriveTimerState` のゴールデンケースとして書き、手で書いた期待と比べる。ワークフローがその並びを本当に受け付けるかも確かめる。
-2. 並びがワークフローでは起きないもの（例: 終了したセッションへの記入）なら、`record` の受け付け方がワークフローとずれている。検査を直す。
+2. 並びがワークフローでは起きないもの（例: 終了したセッションへの、画面から書いた記入）なら、`record` の受け付け方がワークフローとずれている。検査を直す。
 3. 起きる並びなら本物の不具合。約束を弱めたり、その並びを `record` で弾いたりして通さない。コードを直し、`trace` をゴールデンケースとして残す（TS と Swift の両方に効く）。
 
 ## 検査が効いていることの確かめ方
 
 約束ごとに、壊した実装で落ちることを確かめてある（同期したコミットの時点）。
 
-| 壊し方（`timer-state.ts`） | 落ちる約束 |
+| 壊し方 | 落ちる約束 |
 | --- | --- |
-| `activitiesBetween` で進め方の変更を操作より先に並べる（以前の実装） | 受け付けた記録は、そのあといつ計算し直しても状態になる |
-| `completedSetCountOf` で不成立セットも数える | 完了セットの数は、状態とセットの結末で一致する |
-| `autoEndIfInactiveUntil` の `>=` を `>` にする | 自動終了の時刻より前には自動終了せず、その時刻には終了している |
-| `advanceTo` の `endsAt > t` を `endsAt >= t` にする | 動いているフェーズの残り時間は 1 秒以上で、終わる時刻はいまより後 |
+| `timer-state.ts` の `activitiesBetween` で進め方の変更を操作より先に並べる（以前の実装） | 受け付けた記録は、そのあといつ計算し直しても状態になる |
+| `timer-state.ts` の `completedSetCountOf` で不成立セットも数える | 完了セットの数は、状態とセットの結末で一致する |
+| `timer-state.ts` の `autoEndIfInactiveUntil` の `>=` を `>` にする | 自動終了の時刻より前には自動終了せず、その時刻には終了している |
+| `journal-entry.ts` の `JournalEntry.writeRecorded` で、終了の時刻より後の録音を断らない | 終わったセッションに録音の記入を足しても、終わった時刻・終わり方・完了セットの数は変わらない |
+| `timer-state.ts` の `advanceTo` の `endsAt > t` を `endsAt >= t` にする | 動いているフェーズの残り時間は 1 秒以上で、終わる時刻はいまより後 |
 
 約束を足したり確かめ方を変えたりしたら、同じように壊した実装で落ちることを確かめる。落ちるのを見ていない検査は何も証明しない。
 
 ## 対象のコードと同期したコミット
 
-検査が対象のコードを正しく写していることを、最後に確かめたコミット: **02aa332**
+検査が対象のコードを正しく写していることを、最後に確かめたコミット: **3dea67f**
 
 対象:
 
 - `apps/web/src/domain/timer-state.ts`: `deriveTimerState`、`deriveSetOutcomes`、`autoEndDueAt` と、その中の `activitiesBetween`・`applyActivity`・`applyOperation`・`advanceTo`・`autoEndIfInactiveUntil`
 - `apps/web/src/domain/session.ts`: `Session.start`・`operate`・`withAdvanceModeChange`・`stateAt`・`setOutcomesAt`・`autoEndDueAt`
 - `apps/web/src/domain/advance-mode.ts`: `AdvanceMode.isManual`・`AdvanceModeChange.modeAt`・`relevantSince`
+- `apps/web/src/domain/journal-entry.ts`: `JournalEntry.writeRecorded`
 - 受け付け方の写し元: `apps/web/src/workflows/operate-session.ts`・`write-journal-entry.ts`・`change-advance-mode.ts`・`auto-end-session.ts`
 
 対象が変わったか見るには次を走らせる。
 
 ```sh
-git log --oneline 02aa332..HEAD -- apps/web/src/domain/timer-state.ts apps/web/src/domain/session.ts apps/web/src/domain/advance-mode.ts apps/web/src/workflows/operate-session.ts apps/web/src/workflows/write-journal-entry.ts apps/web/src/workflows/change-advance-mode.ts apps/web/src/workflows/auto-end-session.ts
+git log --oneline 3dea67f..HEAD -- apps/web/src/domain/timer-state.ts apps/web/src/domain/session.ts apps/web/src/domain/advance-mode.ts apps/web/src/domain/journal-entry.ts apps/web/src/workflows/operate-session.ts apps/web/src/workflows/write-journal-entry.ts apps/web/src/workflows/change-advance-mode.ts apps/web/src/workflows/auto-end-session.ts
 ```
 
-何か出たら、変更を読んで次を確かめる。記録の種類・受け付け方・時間の境目（フェーズの長さ、自動終了までの時間）が検査の `COMMANDS`・`record`・`STEPS_MS` と合っているか。
+何か出たら、変更を読んで次を確かめる。記録の種類・受け付け方・時間の境目（フェーズの長さ、自動終了までの時間）が検査の `COMMANDS`・`record`・`STEPS_MS`・`RECORDED_BEFORE_MS` と合っているか。
 合っていなければ検査を直し、手数 4 で走らせる。そのあとで、このファイルの同期したコミットを進める。確かめないまま進めない。

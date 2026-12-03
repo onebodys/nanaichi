@@ -40,6 +40,11 @@ public protocol Backend: Sendable {
     /// `body` は入力したままの本文で、空白だけなら断られる
     func writeJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
         -> Result<JournalEntry, BackendError>
+    /// Watch の録音を文字にした本文を、録音したときのセッションの記入として、録音した時刻で書く（GLOSSARY の「録音」、ADR 0031）。
+    /// `id` は録音の ID で、同じ録音を送り直しても記入は1件になる。録音した時刻にセッションが終わっていれば
+    /// `recordedAfterSessionEnded`、録音したときのセッションが記録になければ `sessionNotFound` で断られる
+    func writeRecordedJournalEntry(id: JournalEntryId, body: String, tags: [TagName], recording: Recording) async
+        -> Result<JournalEntry, BackendError>
     func editJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
         -> Result<JournalEntry, BackendError>
     func deleteJournalEntry(id: JournalEntryId) async -> Result<DeletedJournalEntry, BackendError>

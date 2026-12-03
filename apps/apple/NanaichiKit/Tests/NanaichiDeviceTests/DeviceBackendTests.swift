@@ -100,6 +100,106 @@ struct DeviceBackendTests {
         #expect(await events.next() == .message(.sessionChanged(paused)))
     }
 
+    @Test("Watch の録音から来た記入は、録音した時刻と録音したときのセッションで書き、同じ録音を送り直しても1件で、記入の保存とセッションの変化を知らせる")
+    func recordedEntry() async throws {
+        let clock = TestClock()
+        let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
+        clock.advance(9 * minute)
+        var events = await backend.subscribe().makeAsyncIterator()
+        #expect(await events.next() == .connected)
+        let id = entryId()
+        let recording = Recording(recordedAt: at(3), session: session.id)
+
+        let entry = try await backend.writeRecordedJournalEntry(id: id, body: "録音した", tags: [], recording: recording)
+            .get()
+        clock.advance(minute)
+        let resent = try await backend.writeRecordedJournalEntry(
+            id: id, body: "録音した", tags: [], recording: recording
+        ).get()
+
+        #expect(entry.sessionId == session.id)
+        #expect(entry.writtenAt == at(3))
+        #expect(entry.writtenDuring == .focus(round: 1, setNumber: 1))
+        #expect(resent == entry)
+        #expect(try await backend.getTimeline(before: nil).get().sessions.flatMap(\.entries) == [entry])
+        #expect(await events.next() == .message(.journalEntrySaved(entry)))
+        guard case .message(.sessionChanged(let snapshot)) = await events.next() else {
+            Issue.record("セッションの変化が届かない")
+            return
+        }
+        #expect(try inSession(snapshot).session.journalEntryTimes == [at(3)])
+    }
+
+    @Test("録音した時刻が終了より後なら recordedAfterSessionEnded、録音したときのセッションがなければ sessionNotFound で断り、記録しない")
+    func recordedEntryRejected() async throws {
+        let clock = TestClock()
+        let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
+        clock.advance(10 * minute)
+        _ = try await backend.operateSession(id: eventId(), kind: .end, session: session.id).get()
+        clock.advance(2 * minute)
+
+        let late = await backend.writeRecordedJournalEntry(
+            id: entryId(), body: "録音した", tags: [], recording: Recording(recordedAt: at(11), session: session.id))
+        let unknown = await backend.writeRecordedJournalEntry(
+            id: entryId(), body: "録音した", tags: [], recording: Recording(recordedAt: at(9), session: sessionId()))
+
+        #expect(late == .failure(.rejected(.recordedAfterSessionEnded)))
+        #expect(unknown == .failure(.rejected(.sessionNotFound)))
+        #expect(try await backend.getTimeline(before: nil).get().sessions.flatMap(\.entries).isEmpty)
+    }
+
+    @Test("終えたセッションに録音を書くと、記入だけが届き、セッションの変化は届かない。終えて次のセッションを始めたあとに同じ録音を送り直しても1件")
+    func recordedEntryInEndedSession() async throws {
+        let clock = TestClock()
+        let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
+        let id = entryId()
+        let recording = Recording(recordedAt: at(3), session: session.id)
+        clock.advance(10 * minute)
+        _ = try await backend.operateSession(id: eventId(), kind: .end, session: session.id).get()
+        var events = await backend.subscribe().makeAsyncIterator()
+        #expect(await events.next() == .connected)
+        clock.advance(minute)
+
+        let entry = try await backend.writeRecordedJournalEntry(id: id, body: "録音した", tags: [], recording: recording)
+            .get()
+        _ = try await backend.startSession(id: eventId()).get()
+        clock.advance(minute)
+        let resent = try await backend.writeRecordedJournalEntry(
+            id: id, body: "録音した", tags: [], recording: recording
+        ).get()
+
+        #expect(resent == entry)
+        #expect(await events.next() == .message(.journalEntrySaved(entry)))
+        // 次に届くのは開始の知らせで、記入のあとのセッションの変化はない
+        guard case .message(.sessionChanged(let started)) = await events.next() else {
+            Issue.record("開始の知らせが届かない")
+            return
+        }
+        #expect(try inSession(started).session.id != session.id)
+        let sessions = try await backend.getTimeline(before: nil).get().sessions
+        #expect(sessions.flatMap(\.entries) == [entry])
+    }
+
+    @Test("録音から書いた記入を削除したあとに同じ録音を送り直すと、journalEntryNotFound で断る")
+    func recordedEntryResentAfterDelete() async throws {
+        let clock = TestClock()
+        let backend = DeviceBackend(location: .inMemory, clock: { clock.now })
+        let (session, _) = try inSession(try await backend.startSession(id: eventId()).get())
+        clock.advance(5 * minute)
+        let id = entryId()
+        let recording = Recording(recordedAt: at(3), session: session.id)
+        _ = try await backend.writeRecordedJournalEntry(id: id, body: "録音した", tags: [], recording: recording).get()
+        _ = try await backend.deleteJournalEntry(id: id).get()
+        clock.advance(minute)
+
+        let resent = await backend.writeRecordedJournalEntry(id: id, body: "録音した", tags: [], recording: recording)
+
+        #expect(resent == .failure(.rejected(.journalEntryNotFound)))
+    }
+
     @Test("想定内の失敗は Rejected で返し、そのとき確定した自動終了は保存する")
     func rejectedKeepsAutoEnd() async throws {
         let database = TemporaryDatabase()

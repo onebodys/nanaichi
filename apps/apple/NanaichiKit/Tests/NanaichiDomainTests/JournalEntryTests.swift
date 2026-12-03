@@ -14,6 +14,15 @@ private struct Write: Decodable {
     let now: Instant
 }
 
+private struct WriteRecorded: Decodable {
+    let id: JournalEntryId
+    let body: String
+    let tags: [TagName]
+    let session: Session
+    let recordedAt: Instant
+    let now: Instant
+}
+
 private struct Change: Decodable {
     let body: String
     let tags: [TagName]
@@ -43,6 +52,16 @@ func writeCases(_ golden: GoldenCase) throws {
                 id: $0.id, body: try parsed(JournalEntryBody($0.body)), tags: $0.tags,
                 sessionId: $0.sessionId,
                 state: $0.state, now: $0.now))
+    }
+}
+
+@Test("JournalEntry.writeRecorded", arguments: Golden.cases("JournalEntry.writeRecorded"))
+func writeRecordedCases(_ golden: GoldenCase) throws {
+    try Golden.check(golden, WriteRecorded.self) {
+        GoldenResult(
+            JournalEntry.writeRecorded(
+                id: $0.id, body: try parsed(JournalEntryBody($0.body)), tags: $0.tags, session: $0.session,
+                recordedAt: $0.recordedAt, now: $0.now))
     }
 }
 

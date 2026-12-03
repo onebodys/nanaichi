@@ -29,6 +29,20 @@
         "body": "読んだ本のメモ",
         "tags": ["読書"]
       }
+    },
+    {
+      "name": "Watch の録音から来た記入（録音した時刻と録音したときのセッションを添える、ADR 0031）",
+      "apps": ["iPhone"],
+      "path": "/api/journal-entries",
+      "body": {
+        "id": "5b0f3c8e-2d4a-4e7b-9c1d-8a6f2e4b7c30",
+        "body": "録音した本のメモ",
+        "tags": [],
+        "recording": {
+          "recordedAt": "2026-12-01T09:00:00.000Z",
+          "session": "6c1e4d9a-3b5f-4a8c-8d2e-7f9b1c3a5e40"
+        }
+      }
     }
   ]
 }

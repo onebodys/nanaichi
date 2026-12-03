@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { describe, expect, test } from "vite-plus/test";
 import type { AdvanceMode } from "../domain/advance-mode.ts";
 import { JournalEntryId, type JournalEntry } from "../domain/journal-entry.ts";
-import { SessionId, SessionSnapshot } from "../domain/session.ts";
+import { Session, SessionId, SessionSnapshot } from "../domain/session.ts";
 import type { SessionOperation } from "../domain/session-event.ts";
 import type { RecordsDeps } from "../device/records.ts";
 import { settleAutoEnd } from "../workflows/auto-end-session.ts";
@@ -46,6 +46,13 @@ const failed = <T, E>(result: Result.Result<T, E>): E => {
     throw new Error("失敗するはずが成功した");
   }
   return result.error;
+};
+
+const found = <T>(value: T | undefined): T => {
+  if (value === undefined) {
+    throw new Error("見つかるはずが見つからなかった");
+  }
+  return value;
 };
 
 const inSession = (snapshot: SessionSnapshot) => {
@@ -94,6 +101,19 @@ const operator = (deps: RecordsDeps) => {
       tags: ReadonlyArray<string> = [],
       id: JournalEntryId = entryId(),
     ) => run(now, () => writeJournalEntry(deps)({ id, body, tags }, now)),
+    /** Watch の録音から来た記入。`session` は録音したときのセッション（ADR 0031） */
+    record: (
+      now: Date,
+      body: string,
+      recording: Readonly<{ recordedAt: Date; session: string }>,
+      id: JournalEntryId = entryId(),
+    ) =>
+      run(now, () =>
+        writeJournalEntry(deps)(
+          { id, body, recording: { ...recording, recordedAt: iso(recording.recordedAt) } },
+          now,
+        ),
+      ),
     edit: (now: Date, id: JournalEntryId, body: string, tags: ReadonlyArray<string>) =>
       run(now, () => editJournalEntry(deps)(id, { body, tags }, now)),
     remove: (now: Date, id: JournalEntryId) => run(now, () => deleteJournalEntry(deps)(id, now)),
@@ -394,6 +414,76 @@ export const storeContract = (freshStore: FreshStore): void => {
           ["直した", ["b"]],
         ]);
         expect(ended?.entries[0]?.updatedAt).toEqual(at(10));
+      });
+    });
+
+    test("録音した記入は、終えたセッションにも録音した時刻で書け、そのセッションの記入として時刻の順に並び、終了の時刻は変わらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const first = inSession(succeeded(store.start(at(0)))).session.id;
+        const typed = succeeded(store.write(at(6), "画面から"));
+        succeeded(store.operate(at(10), "End"));
+        succeeded(store.start(at(12)));
+
+        const recorded = succeeded(
+          store.record(at(15), "録音した", { recordedAt: at(4), session: first }),
+        );
+
+        expect(recorded).toMatchObject({ sessionId: first, writtenAt: at(4), updatedAt: at(4) });
+        const [current, ended] = succeeded(store.timeline(at(16))).sessions;
+        expect(current?.entries).toEqual([]);
+        expect(idsOf(ended?.entries ?? [])).toEqual([recorded.id, typed.id]);
+        expect(ended?.session.journalEntryTimes).toEqual([at(4), at(6)]);
+        expect(Session.stateAt(found(deps.findSession(first)), at(16))).toMatchObject({
+          kind: "Ended",
+          endedBy: "End",
+          endedAt: at(10),
+        });
+      });
+    });
+
+    test("自動終了したセッションには、最後の記入までの録音は書けて終了の時刻は動かず、それより後の録音は断られる", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const session = inSession(succeeded(store.start(at(0)))).session.id;
+        succeeded(store.write(at(30), "最後の記入"));
+
+        expect(
+          failed(store.record(at(100), "遅れて届いた", { recordedAt: at(31), session })),
+        ).toEqual({ kind: "RecordedAfterSessionEnded" });
+        const recorded = succeeded(
+          store.record(at(101), "間に合った", { recordedAt: at(29), session }),
+        );
+
+        expect(recorded.writtenAt).toEqual(at(29));
+        expect(Session.stateAt(found(deps.findSession(session)), at(102))).toMatchObject({
+          kind: "Ended",
+          endedBy: "AutoEnd",
+          endedAt: at(30),
+        });
+      });
+    });
+
+    test("開いているセッションに受け付けるより前の時刻の録音を書くと、自動終了はその時刻から数える", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const session = inSession(succeeded(store.start(at(0)))).session.id;
+
+        succeeded(store.record(at(50), "録音した", { recordedAt: at(40), session }));
+
+        expect(store.current(at(97)).kind).toBe("Session");
+        expect(store.current(at(98)).kind).toBe("NoSession");
+      });
+    });
+
+    test("録音したときのセッションが記録にない録音は断られる", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        succeeded(store.start(at(0)));
+
+        expect(
+          failed(store.record(at(5), "録音した", { recordedAt: at(4), session: uuid() })),
+        ).toEqual({ kind: "SessionNotFound" });
       });
     });
 

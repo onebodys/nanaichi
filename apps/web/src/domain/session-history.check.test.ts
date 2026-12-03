@@ -2,6 +2,7 @@ import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import { describe, expect, test } from "vite-plus/test";
 import { AdvanceMode, AdvanceModeChange } from "./advance-mode.ts";
+import { JournalEntry, JournalEntryBody, JournalEntryId } from "./journal-entry.ts";
 import { SessionEventId, SessionOperationKind } from "./session-event.ts";
 import { Session, SessionId } from "./session.ts";
 import type { TimerState } from "./timer-state.ts";
@@ -20,6 +21,11 @@ const DEPTH = __SESSION_HISTORY_DEPTH__;
 const MINUTE = 60_000;
 /** 同じミリ秒・1ミリ秒後・ジャーナルの長さ・集中の長さ・自動終了までの長さ（2ラウンド分） */
 const STEPS_MS = [0, 1, MINUTE, 7 * MINUTE, 58 * MINUTE] as const;
+/**
+ * Watch の録音から来た記入の、受け付けた時刻から録音した時刻までの差（ADR 0031）。前の記録と同じミリ秒・その前後に当たる。
+ * 差のない録音は、受け付けた時刻に書く記入と同じなので入れない
+ */
+const RECORDED_BEFORE_MS = [1, MINUTE, 7 * MINUTE, 58 * MINUTE] as const;
 /** 記録したあとに状態を計算し直す時刻（記録した時刻からの差）。自動終了の時刻を越えるまで */
 const PROBES_MS = [0, 1, MINUTE, 7 * MINUTE, 13 * MINUTE, 58 * MINUTE, 120 * MINUTE] as const;
 
@@ -37,10 +43,13 @@ const MODES = [
 const STARTED_AT = Date.UTC(2026, 9, 17, 0, 0, 0);
 const sessionId = v.parse(SessionId.schema, "00000000-0000-4000-8000-000000000000");
 const eventId = v.parse(SessionEventId.schema, "00000000-0000-4000-8000-000000000001");
+const entryId = v.parse(JournalEntryId.schema, "00000000-0000-4000-8000-000000000002");
+const body = v.parse(JournalEntryBody.schema, "録音した");
 
 type Command =
   | Readonly<{ kind: "Operation"; operation: (typeof SessionOperationKind.schema.options)[number] }>
   | Readonly<{ kind: "JournalEntry" }>
+  | Readonly<{ kind: "RecordedEntry"; recordedBeforeMs: number }>
   | Readonly<{ kind: "AdvanceModeChange"; mode: AdvanceMode }>;
 
 const COMMANDS: ReadonlyArray<Command> = [
@@ -49,6 +58,10 @@ const COMMANDS: ReadonlyArray<Command> = [
     operation,
   })),
   { kind: "JournalEntry" },
+  ...RECORDED_BEFORE_MS.map((recordedBeforeMs): Command => ({
+    kind: "RecordedEntry",
+    recordedBeforeMs,
+  })),
   ...MODES.map((mode): Command => ({ kind: "AdvanceModeChange", mode })),
 ];
 
@@ -61,19 +74,28 @@ const describeCommand = (command: Command): string => {
       return command.operation;
     case "JournalEntry":
       return "ジャーナル記入";
+    case "RecordedEntry":
+      return `${command.recordedBeforeMs}ms 前に録音した記入`;
     case "AdvanceModeChange":
       return `進め方を「${nameOfMode(command.mode)}」に`;
   }
 };
 
-/** 開始からの手順。反例を読める形で出すために持つ */
-type Node = Readonly<{ session: Session; lastAt: number; trace: ReadonlyArray<string> }>;
+/** 開始からの手順。反例を読める形で出すために持つ。`before` は最後の記録の前のセッション */
+type Node = Readonly<{
+  session: Session;
+  before: Session;
+  lastAt: number;
+  trace: ReadonlyArray<string>;
+}>;
 
 /**
  * ワークフローと同じ受け付け方で、時刻 `now` にコマンドを1つ記録したあとのセッション。受け付けられなければ undefined。
  *
  * - 操作: `operateSession` と同じく `Session.operate` で判断する
  * - 記入: `writeJournalEntry` は終了していないセッションにだけ書ける
+ * - 録音から来た記入: `writeJournalEntry` は `JournalEntry.writeRecorded` で判断し、録音した時刻（開始より前なら開始の時刻、
+ *   受け付けた時刻より後なら受け付けた時刻）で書く。終了したセッションにも書ける（ADR 0031）。記録先は記入の時刻を時刻の順に読む
  * - 進め方の変更: `changeAdvanceMode` は同じ進め方なら記録しない。進行中のセッションの計算に加わる
  */
 const record = (session: Session, command: Command, now: Date): Session | undefined => {
@@ -84,6 +106,24 @@ const record = (session: Session, command: Command, now: Date): Session | undefi
     }
     case "JournalEntry":
       return { ...session, journalEntryTimes: [...session.journalEntryTimes, now] };
+    case "RecordedEntry": {
+      const written = JournalEntry.writeRecorded({
+        id: entryId,
+        body,
+        tags: [],
+        session,
+        recordedAt: new Date(now.getTime() - command.recordedBeforeMs),
+        now,
+      });
+      return Result.isSuccess(written)
+        ? {
+            ...session,
+            journalEntryTimes: [...session.journalEntryTimes, written.value.writtenAt].toSorted(
+              (a, b) => a.getTime() - b.getTime(),
+            ),
+          }
+        : undefined;
+    }
     case "AdvanceModeChange":
       return AdvanceMode.equals(
         AdvanceModeChange.modeAt(session.advanceModeChanges, now),
@@ -101,7 +141,10 @@ const isAutoEnded = (state: TimerState): boolean =>
 
 /** 記録したセッションが守るべき約束。破れていれば理由を返す */
 const PROPERTIES: ReadonlyArray<
-  Readonly<{ name: string; check: (session: Session, recordedAt: number) => string | undefined }>
+  Readonly<{
+    name: string;
+    check: (session: Session, recordedAt: number, before: Session) => string | undefined;
+  }>
 > = [
   {
     name: "受け付けた記録は、そのあといつ計算し直しても状態になる",
@@ -147,6 +190,27 @@ const PROPERTIES: ReadonlyArray<
     },
   },
   {
+    // 終わったセッションに書けるのは、終了の時刻以前に録音した記入だけ（ADR 0031）。終了の時刻やセットの数が後から動くと、
+    // タイムライン・スタッツのそのセッションが変わり、そのあとに始めた次のセッションと重なりうる
+    name: "終わったセッションに録音の記入を足しても、終わった時刻・終わり方・完了セットの数は変わらない",
+    check: (session, recordedAt, before) => {
+      const ended = Session.stateAt(before, new Date(recordedAt));
+      if (ended.kind !== "Ended") return undefined;
+      for (const probe of PROBES_MS) {
+        const state = Session.stateAt(session, new Date(recordedAt + probe));
+        if (
+          state.kind !== "Ended" ||
+          state.endedAt.getTime() !== ended.endedAt.getTime() ||
+          state.endedBy !== ended.endedBy ||
+          state.completedSets !== ended.completedSets
+        ) {
+          return `記録の ${probe}ms 後: ${JSON.stringify(state)}（終わっていたのは ${JSON.stringify(ended)}）`;
+        }
+      }
+      return undefined;
+    },
+  },
+  {
     name: "動いているフェーズの残り時間は 1 秒以上で、終わる時刻はいまより後",
     check: (session, recordedAt) => {
       for (const probe of PROBES_MS) {
@@ -175,11 +239,11 @@ const PROPERTIES: ReadonlyArray<
 
 /** 約束の確かめ方の途中で計算できなくなっても、その約束が破れたとして反例に残す */
 const checkSafely = (
-  check: (session: Session, recordedAt: number) => string | undefined,
+  check: (session: Session, recordedAt: number, before: Session) => string | undefined,
   node: Node,
 ): string | undefined => {
   try {
-    return check(node.session, node.lastAt);
+    return check(node.session, node.lastAt, node.before);
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -203,14 +267,16 @@ const exploreTo = (
     if (depth === maxDepth || violations.size > 0) return;
     for (const step of STEPS_MS) {
       const now = new Date(node.lastAt + step);
-      // 終了したセッションは閉じられ、そのあとは何も記録されない（loadOpenSession）
-      if (Session.stateAt(node.session, now).kind === "Ended") continue;
+      // 終了したセッションは閉じられ（loadOpenSession）、そのあとは録音から来た記入だけが書ける（ADR 0031）
+      const ended = Session.stateAt(node.session, now).kind === "Ended";
       for (const command of COMMANDS) {
+        if (ended && command.kind !== "RecordedEntry") continue;
         const session = record(node.session, command, now);
         if (session === undefined) continue;
         visit(
           {
             session,
+            before: node.session,
             lastAt: now.getTime(),
             trace: [...node.trace, `+${step}ms ${describeCommand(command)}`],
           },
@@ -222,9 +288,11 @@ const exploreTo = (
 
   for (const mode of MODES) {
     const changes = [{ at: new Date(STARTED_AT - 1), mode }];
+    const started = Session.start(sessionId, eventId, new Date(STARTED_AT), changes);
     visit(
       {
-        session: Session.start(sessionId, eventId, new Date(STARTED_AT), changes),
+        session: started,
+        before: started,
         lastAt: STARTED_AT,
         trace: [`進め方「${nameOfMode(mode)}」で開始`],
       },

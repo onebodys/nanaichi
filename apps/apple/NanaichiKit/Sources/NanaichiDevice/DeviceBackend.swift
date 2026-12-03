@@ -142,6 +142,14 @@ public actor DeviceBackend: Backend {
         run { records, now in try writeJournalEntryCommand(records, id: id, body: body, tags: tags, now: now) }
     }
 
+    public func writeRecordedJournalEntry(id: JournalEntryId, body: String, tags: [TagName], recording: Recording)
+        -> Result<JournalEntry, BackendError>
+    {
+        run { records, now in
+            try writeRecordedJournalEntryCommand(records, id: id, body: body, tags: tags, recording: recording, now: now)
+        }
+    }
+
     public func editJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) -> Result<JournalEntry, BackendError> {
         run { records, now in try editJournalEntryCommand(records, id: id, body: body, tags: tags, now: now) }
     }

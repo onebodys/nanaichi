@@ -68,6 +68,15 @@ public struct NoSessionInProgress: Error, Hashable, Encodable {
     }
 }
 
+/// 録音した時刻に、録音したときのセッションが終わっていた（GLOSSARY の「録音」、ADR 0031）
+public struct RecordedAfterSessionEnded: Error, Hashable, Encodable {
+    private enum Kind: String { case recordedAfterSessionEnded = "RecordedAfterSessionEnded" }
+
+    public func encode(to encoder: any Encoder) throws {
+        try encoder.encode(kind: Kind.recordedAfterSessionEnded) { _ in }
+    }
+}
+
 /// ジャーナル記入（GLOSSARY の「ジャーナル記入」）。
 ///
 /// - `tags`: つけたタグ（GLOSSARY の「タグ」）。つけた順で、つけていなければ空
@@ -112,6 +121,28 @@ public struct JournalEntry: Hashable, Sendable {
         }
     }
 
+    /// Watch の録音から来た記入を書く（GLOSSARY の「録音」、ADR 0031）。録音したときのセッション `session` に、
+    /// 録音した時刻 `recordedAt` で、その時刻のタイマーの状態に紐付ける（TS の `JournalEntry.writeRecorded`）。
+    ///
+    /// - 受け付けた時刻 `now` にセッションが終わっていても、録音した時刻が終了の時刻以前なら書く。終了の時刻は動かさない
+    /// - 録音した時刻が終了の時刻より後なら書けない。自動終了の終了の時刻は、最後の記入または操作の時刻
+    /// - 終了の操作と同じミリ秒の録音は、終了のあととして書けない（同じ時刻なら操作を先に並べる、`deriveTimerState`）
+    /// - Watch と記録先の時計のずれで、録音した時刻がセッションの開始より前なら開始の時刻に、`now` より後なら `now` に寄せて書く。
+    ///   記入をセッションを始める前に置かず、記録の時刻を受け付けた時刻より後にしない（開始の時刻より `now` を優先する）。
+    ///   開始と同じミリ秒に終了したセッションでは、開始の時刻に寄せると終了と同じミリ秒になるので書けない
+    public static func writeRecorded(
+        id: JournalEntryId, body: JournalEntryBody, tags: [TagName], session: Session, recordedAt: Instant,
+        now: Instant
+    ) -> Result<JournalEntry, RecordedAfterSessionEnded> {
+        if case .ended(let ended) = session.stateAt(now), recordedAt > ended.endedAt {
+            return .failure(RecordedAfterSessionEnded())
+        }
+        let writtenAt = min(max(recordedAt, session.events.start.event.at), now)
+        return write(
+            id: id, body: body, tags: tags, sessionId: session.id, state: session.stateAt(writtenAt), now: writtenAt
+        ).mapError { _ in RecordedAfterSessionEnded() }
+    }
+
     private static func writtenDuring(of state: TimerState) -> Result<WrittenDuring, NoSessionInProgress> {
         switch state {
         case .focus(let s): .success(.focus(round: s.round, setNumber: s.setNumber))
@@ -137,6 +168,18 @@ public struct JournalEntry: Hashable, Sendable {
         JournalEntry(
             id: id, sessionId: sessionId, body: body, tags: deleted.apply(to: tags),
             writtenAt: writtenAt, updatedAt: updatedAt, writtenDuring: writtenDuring)
+    }
+}
+
+/// Watch の録音から来た記入に添える、録音した時刻と録音したときのセッション（GLOSSARY の「録音」、ADR 0031）。
+/// 記入の ID には録音の ID を使う
+public struct Recording: Hashable, Sendable, Codable {
+    public let recordedAt: Instant
+    public let session: SessionId
+
+    public init(recordedAt: Instant, session: SessionId) {
+        self.recordedAt = recordedAt
+        self.session = session
     }
 }
 

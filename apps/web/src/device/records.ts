@@ -298,6 +298,11 @@ export const recordsDeps = (draft: Draft): RecordsDeps => {
       return open.kind === "Open" ? sessionOf(records(), open) : undefined;
     },
 
+    findSession: (id) => {
+      const found = sessionRecordsOf(records()).find(({ session }) => session.id === id);
+      return found === undefined ? undefined : sessionOf(records(), found);
+    },
+
     findSessionByEventId: (eventId) => {
       const found = sessionRecordsOf(records()).findLast(({ session }) =>
         session.events.some(({ id }) => id === eventId),

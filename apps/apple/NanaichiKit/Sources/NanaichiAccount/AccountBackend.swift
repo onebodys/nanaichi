@@ -75,6 +75,15 @@ public actor AccountBackend: Backend, TaskBackend {
         await api.call(.send(.post, "journal-entries", json: WriteEntryBody(id: id, body: body, tags: tags)))
     }
 
+    public func writeRecordedJournalEntry(id: JournalEntryId, body: String, tags: [TagName], recording: Recording) async
+        -> Result<JournalEntry, BackendError>
+    {
+        await api.call(
+            .send(
+                .post, "journal-entries",
+                json: WriteRecordedEntryBody(id: id, body: body, tags: tags, recording: recording)))
+    }
+
     public func editJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
         -> Result<JournalEntry, BackendError>
     {
@@ -263,6 +272,14 @@ private struct WriteEntryBody: Encodable {
     let id: JournalEntryId
     let body: String
     let tags: [TagName]
+}
+
+/// `recording` は録音した時刻（ISO 8601）と録音したときのセッション（`POST /api/journal-entries` の `recording`）
+private struct WriteRecordedEntryBody: Encodable {
+    let id: JournalEntryId
+    let body: String
+    let tags: [TagName]
+    let recording: Recording
 }
 
 private struct EditEntryBody: Encodable {
