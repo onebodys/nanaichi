@@ -44,10 +44,10 @@ public final class WebSocketSyncSocket: SyncSocket {
             self.events = events
         }
 
-        /// 閉じたを届けて終える。終えたあとの yield は捨てられる。受信のループと delegate から同時に届いて
+        /// 閉じた（`event`）を届けて終える。終えたあとの yield は捨てられる。受信のループと delegate から同時に届いて
         /// 2回になっても、`SyncConnection` は繋ぎ直しを待っている間の閉じたを捨てる
-        private func end(_ session: URLSession) {
-            events.yield(.closed)
+        private func end(_ session: URLSession, with event: SyncSocketEvent = .closed) {
+            events.yield(event)
             events.finish()
             // 自分で切れた接続でも URLSession と delegate を手放す
             session.finishTasksAndInvalidate()
@@ -83,8 +83,10 @@ public final class WebSocketSyncSocket: SyncSocket {
             end(session)
         }
 
-        func urlSession(_ session: URLSession, task _: URLSessionTask, didCompleteWithError _: (any Error)?) {
-            end(session)
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError _: (any Error)?) {
+            // ハンドシェイクが 401 なら、ログインが切れている（アカウントを削除したなど）。削除の途中の 410 は繋ぎ直す
+            let unauthenticated = (task.response as? HTTPURLResponse)?.statusCode == 401
+            end(session, with: unauthenticated ? .unauthenticated : .closed)
         }
     }
 }

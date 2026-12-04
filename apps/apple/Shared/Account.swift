@@ -78,7 +78,8 @@ extension AccountGateway {
                     await backend.close()
                 },
                 forget: {
-                    try? tokens.delete()
+                    // 待っている間にもう一度ログインしたときのトークンは消さない
+                    if (try? tokens.load()) == token { try? tokens.delete() }
                     await backend.close()
                 },
                 deleteAccount: {

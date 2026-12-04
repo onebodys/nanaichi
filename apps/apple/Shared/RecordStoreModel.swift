@@ -165,6 +165,16 @@ final class RecordStoreModel<Services: RecordStoreServices> {
     /// ログインが切れていた（401）。同時に飛んでいた通信のぶん何回も届くので、まだその記録先にいるときだけ戻す
     private func expired(_ id: UUID) async {
         guard case .account(let signedIn, let current) = recordStore, current == id else { return }
+        switch account {
+        // 自分で消している・ログアウトしている間に、ほかの通信に返った 401。どこへ戻すかは、その操作の結果で決める
+        case .deletingAccount, .signingOut: return
+        case .signedOut, .signingIn, .signedIn: break
+        }
+        await signOutByExpiry(signedIn)
+    }
+
+    /// ログインが切れたので、この端末の記録先に戻してホームで知らせる
+    private func signOutByExpiry(_ signedIn: SignedIn) async {
         open(.device)
         accountMessage = "ログインが切れました。もう一度ログインしてください。"
         signedOutByExpiry = true
@@ -227,16 +237,24 @@ final class RecordStoreModel<Services: RecordStoreServices> {
     /// 消せなければアカウントの記録先のまま理由を出す。サーバーは途中で失敗しても、もう一度消せば消し切れる
     func deleteAccount() async {
         guard case .account(let signedIn, let id) = recordStore, case .signedIn(let user) = account else { return }
+        // 取り込みの途中で消すと、アカウントへ移してこの端末から消した記録まで消える
+        if importer?.isRunning == true {
+            accountMessage = "取り込みが終わってから削除してください。"
+            return
+        }
         accountMessage = nil
         account = .deletingAccount(user)
+        importer?.deletingAccount = true
         let result = await signedIn.deleteAccount()
-        // 待っている間にログインが切れて（401）、もう戻していることがある
         guard isCurrent(id) else { return }
         switch result {
         case .success: open(.device)
+        // ほかの端末で消したなどで、もうログインが切れていた
+        case .failure(.rejected(.unauthenticated)): await signOutByExpiry(signedIn)
         case .failure(let error):
             // 削除している間に読み込み終えた名前を残す
             if case .deletingAccount(let latest) = account { account = .signedIn(latest) }
+            importer?.deletingAccount = false
             accountMessage = accountDeletionFailureMessageOf(error)
         }
     }

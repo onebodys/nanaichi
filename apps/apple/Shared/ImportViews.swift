@@ -85,6 +85,7 @@ struct ImportSheet: View {
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("import.later")
             Button(primary) { Task { await importer.start() } }
+                .disabled(importer.deletingAccount)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("import.start")
         }
@@ -112,6 +113,7 @@ struct DeviceRecordsSection: View {
                 LabeledContent {
                     if !records.sessions.isEmpty {
                         Button(isFailed(last) ? "やり直す" : "取り込む") { Task { await importer.start() } }
+                            .disabled(importer.deletingAccount)
                             .accessibilityIdentifier("account.import")
                     }
                 } label: {

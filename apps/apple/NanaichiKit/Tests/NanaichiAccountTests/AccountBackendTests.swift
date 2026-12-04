@@ -242,6 +242,8 @@ struct AccountBackendTests {
             (fixture("unauthenticated"), .rejected(.unauthenticated), 1),
             (.text(429, #"{"error":"RATE_LIMITED"}"#), .rejected(.rateLimited), 0),
             (.text(500, "Internal Server Error"), .broken, 0),
+            (.text(200, #"{"deleted":false}"#), .broken, 0),
+            (.text(200, "{}"), .broken, 0),
         ])
     func deleteAccountFails(_ response: StubResponse, _ expected: BackendError, _ signedOutCount: Int) async {
         let signedOut = Counter()

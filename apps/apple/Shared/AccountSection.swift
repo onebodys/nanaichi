@@ -58,6 +58,8 @@ struct AccountSection<Services: RecordStoreServices>: View {
                 #if !os(macOS)
                     // 記録とすべての端末のログインを消す（GLOSSARY「アカウントの削除」、ADR 0037）。確かめは1回だけ
                     Button("アカウントを削除", role: .destructive) { confirmingDeletion = true }
+                        // 取り込みの途中で消すと、アカウントへ移してこの端末から消した記録まで消える
+                        .disabled(model.importer?.isRunning == true)
                         .accessibilityIdentifier("account.delete")
                 #endif
             case .deletingAccount:

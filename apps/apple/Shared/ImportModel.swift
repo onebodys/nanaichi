@@ -31,6 +31,8 @@ final class ImportModel {
     private(set) var state: ImportState = .checking
     /// ログインした直後の確かめを出すか。閉じたら（あとでにしても、取り込み終えても）出さない
     var prompting: Bool
+    /// アカウントを削除している。取り込むと、アカウントへ移してこの端末から消した記録まで消えるので取り込まない
+    var deletingAccount = false
 
     /// 文言でこの端末を呼ぶ名前
     let thisDevice: ThisDevice
@@ -84,7 +86,7 @@ final class ImportModel {
 
     /// 取り込む。途中で止まっても、やり直せば残りだけを送る
     func start() async {
-        guard !isRunning else { return }
+        guard !isRunning, !deletingAccount else { return }
         importsStarted += 1
         state = .running(ImportProgress(done: 0, total: 0))
         let device = device

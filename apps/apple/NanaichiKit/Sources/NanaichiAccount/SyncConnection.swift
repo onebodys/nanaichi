@@ -6,6 +6,8 @@ public enum SyncSocketEvent: Hashable, Sendable {
     case opened
     case text(String)
     case closed
+    /// 開こうとして、ログインが切れていると断られた（ハンドシェイクが 401）。閉じたの代わりに届く
+    case unauthenticated
 }
 
 /// 開いた同期の WebSocket のうち、使うところだけ
@@ -98,16 +100,22 @@ actor SyncConnection {
     private let openSocket: OpenSyncSocket
     private let scheduler: any SyncScheduler
     private let deliver: AsyncStream<SyncEvent>.Continuation
+    /// ログインが切れていた（アカウントを削除した、ほかの端末でログアウトしたなど）
+    private let onSignedOut: @Sendable () -> Void
     private var phase: Phase = .closed
     /// 続けて失敗した回数。繋がったら 0 に戻す
     private var failures = 0
     /// 接続とタイマーを見分ける番号。捨てた接続や止めたタイマーから遅れて届いたものを無視する
     private var lastId = 0
 
-    init(openSocket: @escaping OpenSyncSocket, scheduler: any SyncScheduler, deliver: AsyncStream<SyncEvent>.Continuation) {
+    init(
+        openSocket: @escaping OpenSyncSocket, scheduler: any SyncScheduler, deliver: AsyncStream<SyncEvent>.Continuation,
+        onSignedOut: @escaping @Sendable () -> Void
+    ) {
         self.openSocket = openSocket
         self.scheduler = scheduler
         self.deliver = deliver
+        self.onSignedOut = onSignedOut
     }
 
     /// 繋ぎ始める。作った直後に1回だけ呼ぶ
@@ -190,6 +198,12 @@ actor SyncConnection {
             heartbeat.cancel()
             socket.socket.close()
             scheduleReconnect()
+        case (.connecting(let socket), .unauthenticated) where socket.id == id:
+            // 繋ぎ直しても断られ続けるので、繋ぎ直さずにログインが切れたことを知らせる（アカウントの削除、ADR 0037）
+            socket.socket.close()
+            phase = .closed
+            deliver.finish()
+            onSignedOut()
         case (.connecting, _), (.open, _), (.waiting, _), (.closed, _):
             // 捨てた接続から遅れて届いたもの、開く前のテキスト、開いたあとの2回目の「開いた」
             return
