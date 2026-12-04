@@ -332,6 +332,20 @@ export class UserDO extends DurableObject<Env> {
   }
 
   /**
+   * `DELETE /api/account`（アカウントの削除、ADR 0037）。開いている同期の接続を閉じ、自動終了の alarm を外し、
+   * 記録（セッション・操作イベント・ジャーナル記入・タスク・設定）をすべて消す。何度呼んでも同じ結果になる。
+   *
+   * 消したあとはテーブルを作り直さない。消し終えるまでのあいだに届いた要求は、消したユーザーの記録を書き戻さずに失敗する
+   */
+  async deleteAllRecords(): Promise<void> {
+    for (const ws of this.ctx.getWebSockets()) {
+      ws.close(1000, "account deleted");
+    }
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  /**
    * 自動終了の時刻に鳴る。自動終了を記録し、まだなら張り直す（`#run` が行う）。
    *
    * 同期メッセージは送らない。自動終了はどの画面も時刻から計算しているので知らせることがなく、
