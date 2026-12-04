@@ -21,6 +21,9 @@ struct SignedIn {
     let signOut: @Sendable () async -> Void
     /// ログインが切れていた。手元のトークンを消し、同期を閉じる
     let forget: @Sendable () async -> Void
+    /// アカウントを削除する（GLOSSARY「アカウントの削除」、ADR 0037）。消せたらログアウトと同じく手元のトークンを消し、
+    /// 同期を閉じる。消せなければトークンを残し、もう一度消せる
+    let deleteAccount: @Sendable () async -> Result<Void, BackendError>
 }
 
 /// 起動したときに、置いてあるトークンから記録先を決めた結果
@@ -77,6 +80,14 @@ extension AccountGateway {
                 forget: {
                     try? tokens.delete()
                     await backend.close()
+                },
+                deleteAccount: {
+                    let result = await backend.deleteAccount()
+                    if case .success = result {
+                        try? tokens.delete()
+                        await backend.close()
+                    }
+                    return result
                 })
         }
 

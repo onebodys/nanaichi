@@ -149,6 +149,13 @@ public actor AccountBackend: Backend, TaskBackend {
         await api.call(.get("me"), as: MeBody.self).map { AccountUser(name: $0.user.name, email: Sensitive($0.user.email)) }
     }
 
+    /// アカウントを削除する（`DELETE /api/account`、GLOSSARY「アカウントの削除」、ADR 0037）。
+    /// 記録とすべての端末のログインが消え、このトークンも使えなくなる。消せなければ何も変わらず、もう一度消せる。
+    /// 手元のトークンを消して同期を閉じるのはアプリ（ログアウトと同じ）
+    public func deleteAccount() async -> Result<Void, BackendError> {
+        await api.call(.send(.delete, "account"), as: DeletedAccountBody.self).map { _ in () }
+    }
+
     // MARK: - 取り込み（ADR 0020）
 
     /// この Mac の閉じたセッションの束を、アカウントへ取り込む（`POST /api/imports`）。
@@ -244,6 +251,11 @@ public struct AccountUser: Hashable, Sendable {
         self.name = name
         self.email = email
     }
+}
+
+/// `DELETE /api/account` の応答（Web の `DeletedAccountJsonSchema`）
+private struct DeletedAccountBody: Decodable {
+    let deleted: Bool
 }
 
 /// `GET /api/me` の応答。ID と画像は使わないので読まない

@@ -30,6 +30,8 @@ enum AccountStatus {
     case signingIn(SignInProvider)
     case signedIn(Loadable<AccountUser>)
     case signingOut
+    /// アカウントを削除している。消せたらこの端末の記録先に戻り、消せなければ `signedIn` に戻る
+    case deletingAccount(Loadable<AccountUser>)
 }
 
 /// アプリの間ずっと生きている部品。記録先を決め、記録先が替わるたびに画面の状態（`services`）を作り直す。
@@ -83,7 +85,7 @@ final class RecordStoreModel<Services: RecordStoreServices> {
     var recordStoreName: String {
         switch account {
         case .signedOut, .signingIn: "\(thisDevice.name) の記録"
-        case .signedIn, .signingOut: "アカウントの記録"
+        case .signedIn, .signingOut, .deletingAccount: "アカウントの記録"
         }
     }
 
@@ -213,5 +215,30 @@ final class RecordStoreModel<Services: RecordStoreServices> {
         await signedIn.signOut()
         // 待っている間にログインが切れて、もう戻していることがある
         if isCurrent(id) { open(.device) }
+    }
+
+    /// アカウントを削除し（GLOSSARY「アカウントの削除」、ADR 0037）、ログアウトと同じくこの端末の記録先に戻す。
+    /// 消せなければアカウントの記録先のまま理由を出す。サーバーは途中で失敗しても、もう一度消せば消し切れる
+    func deleteAccount() async {
+        guard case .account(let signedIn, let id) = recordStore, case .signedIn(let user) = account else { return }
+        accountMessage = nil
+        account = .deletingAccount(user)
+        let result = await signedIn.deleteAccount()
+        // 待っている間にログインが切れて（401）、もう戻していることがある
+        guard isCurrent(id) else { return }
+        switch result {
+        case .success: open(.device)
+        case .failure(let error):
+            account = .signedIn(user)
+            accountMessage = accountDeletionFailureMessageOf(error)
+        }
+    }
+}
+
+/// アカウントを削除できなかったときの文言（Web の `accountDeletionFailedMessageOf`）
+private func accountDeletionFailureMessageOf(_ error: BackendError) -> String {
+    switch error {
+    case .unreachable: "通信できなかったので、アカウントを削除できませんでした。つながってから、もう一度お試しください。"
+    case .rejected, .storageFailed, .broken: "アカウントを削除できませんでした。もう一度お試しください。"
     }
 }

@@ -23,6 +23,11 @@ private func backend(_ stub: StubServer, onSignedOut: @escaping @Sendable () -> 
         scheduler: ManualScheduler(), onSignedOut: onSignedOut)
 }
 
+/// 結果を持たない呼び出しの失敗。成功なら nil
+private func failureOf(_ result: Result<Void, BackendError>) -> BackendError? {
+    if case .failure(let error) = result { error } else { nil }
+}
+
 /// 1つの API の呼び出し。送るリクエストと、受け取った応答をドメインの型に戻した結果
 struct ApiCall: Sendable, CustomTestStringConvertible {
     let name: String
@@ -213,6 +218,38 @@ struct AccountBackendTests {
         #expect(stub.requests.only?.path == "/api/me")
         #expect(stub.requests.only?.headers["Authorization"] == "Bearer token-123")
         #expect(!String(describing: user).contains("owner@example.com"))
+    }
+
+    @Test("アカウントを削除するときは、Bearer を付けて DELETE /api/account を送り、消せたら成功を返す")
+    func deleteAccount() async throws {
+        // apps/web/src/server/account-routes.ts が返す形
+        let stub = StubServer(.text(200, #"{"deleted":true}"#))
+
+        let result = await backend(stub).deleteAccount()
+
+        #expect(failureOf(result) == nil)
+        let request = try #require(stub.requests.only)
+        #expect(request.method == "DELETE")
+        #expect(request.path == "/api/account")
+        #expect(request.headers["Authorization"] == "Bearer token-123")
+        #expect(request.body == nil)
+    }
+
+    @Test(
+        "アカウントを削除できなければ失敗を返し、ログインが切れていたときだけログアウトを知らせる",
+        arguments: [
+            (StubResponse.unreachable, BackendError.unreachable, 0),
+            (fixture("unauthenticated"), .rejected(.unauthenticated), 1),
+            (.text(429, #"{"error":"RATE_LIMITED"}"#), .rejected(.rateLimited), 0),
+            (.text(500, "Internal Server Error"), .broken, 0),
+        ])
+    func deleteAccountFails(_ response: StubResponse, _ expected: BackendError, _ signedOutCount: Int) async {
+        let signedOut = Counter()
+
+        let result = await backend(StubServer(response), onSignedOut: signedOut.increment).deleteAccount()
+
+        #expect(failureOf(result) == expected)
+        #expect(signedOut.value == signedOutCount)
     }
 
     @Test("サーバーに届かなければ unreachable")
