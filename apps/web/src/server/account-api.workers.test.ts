@@ -160,6 +160,40 @@ const authRowsOf = async (userId: string) => ({
   nativeAuthCode: await countIn(`select count(*) as n from "nativeAuthCode"`),
 });
 
+/** D1 の account に置いた、そのユーザーの Apple のトークン */
+const appleTokensIn = async (userId: string) =>
+  env.DB.prepare(
+    `select "refreshToken", "accessToken" from "account" where "userId" = ? and "providerId" = 'apple'`,
+  )
+    .bind(userId)
+    .first<{ refreshToken: string | null; accessToken: string | null }>();
+
+/** console.error と console.warn に出したものを集める。出したものを文字列で返す関数を返す */
+const captureLogs = () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  return () => JSON.stringify([...error.mock.calls, ...warn.mock.calls]);
+};
+
+/** ログに、Apple のトークン・client secret（JWT）・.p8 の鍵が出ていない */
+const expectNoAppleSecretsIn = (
+  logs: string,
+  tokens: Readonly<{ refreshToken: string | null; accessToken: string | null }> | null,
+) => {
+  for (const token of [tokens?.refreshToken, tokens?.accessToken]) {
+    if (token !== null && token !== undefined && token !== "") {
+      expect(logs).not.toContain(token);
+    }
+  }
+  expect(logs).not.toMatch(/eyJ[\w-]+\./);
+  expect(logs).not.toContain("PRIVATE KEY");
+  const keyBody = providers.appleBindings.APPLE_PRIVATE_KEY.split("\n").find(
+    (line) => line !== "" && !line.startsWith("-----"),
+  );
+  expect(keyBody).toBeDefined();
+  expect(logs).not.toContain(keyBody);
+};
+
 /** ほかの端末（テスト用のログインで作った別のセッション）の cookie */
 const cookieOfAnotherDevice = async (): Promise<string> =>
   (await signInAs(EMAIL)).headers.get("cookie") ?? "";
@@ -255,6 +289,53 @@ describe("アカウントの削除", () => {
     expect(await markOf()).toEqual(mark);
   });
 
+  test("UserDO を消したあとで失敗しても、同じログインでもう一度削除すれば、Apple の失効と D1 まで消し切る", async () => {
+    const browser = await signIn("apple", appleMe);
+    const userId = await userIdOf(browser);
+    const tokens = await appleTokensIn(userId);
+    await recordEverything(browser);
+    // 経路が UserDO を消したところで止まった（Apple の失効も D1 の user もまだ）
+    await env.USER_DO.getByName(userId).deleteAllRecords();
+    expect((await browser.fetchFromPage("/api/me", { method: "GET" })).status).toBe(200);
+
+    const res = await deleteAccount(browser);
+
+    expect(res.status).toBe(200);
+    expect(providers.appleRevocations()).toEqual([
+      { token: tokens?.refreshToken, tokenTypeHint: "refresh_token" },
+    ]);
+    expect(await authRowsOf(userId)).toEqual({
+      user: 0,
+      session: 0,
+      account: 0,
+      nativeAuthCode: 0,
+    });
+    expect(await storageOf(userId)).toEqual({ tables: ["account_deleted"], alarm: null });
+  });
+
+  test("ほかのユーザーの記録・ログイン・Apple のトークンには触れない", async () => {
+    const someone = await signIn("apple", { sub: "apple-someone", email: "someone@example.com" });
+    const someoneId = await userIdOf(someone);
+    await recordEverything(someone);
+    const someoneTokens = await appleTokensIn(someoneId);
+    const browser = await signIn("apple", appleMe);
+    const tokens = await appleTokensIn(await userIdOf(browser));
+
+    expect((await deleteAccount(browser)).status).toBe(200);
+
+    expect(providers.appleRevocations()).toEqual([
+      { token: tokens?.refreshToken, tokenTypeHint: "refresh_token" },
+    ]);
+    expect((await someone.fetchFromPage("/api/me", { method: "GET" })).status).toBe(200);
+    expect(await countIn(`select count(*) as n from "user" where "id" = ?`, someoneId)).toBe(1);
+    expect(await appleTokensIn(someoneId)).toEqual(someoneTokens);
+    const storage = await storageOf(someoneId);
+    expect(storage.tables).toContain("sessions");
+    expect(storage.tables).not.toContain("account_deleted");
+    expect(storage.alarm).not.toBeNull();
+    expect((await read(someone, "/api/tasks", TaskListJsonSchema)).tasks).toHaveLength(1);
+  });
+
   test("削除すると、D1 の user・session・account・引き換えていないアプリのログインのコードが残らない", async () => {
     const browser = await signIn("google", googleMe);
     const userId = await userIdOf(browser);
@@ -327,13 +408,6 @@ describe("アカウントの削除", () => {
 });
 
 describe("Apple のトークンの失効", () => {
-  const appleTokensIn = async (userId: string) =>
-    env.DB.prepare(
-      `select "refreshToken", "accessToken" from "account" where "userId" = ? and "providerId" = 'apple'`,
-    )
-      .bind(userId)
-      .first<{ refreshToken: string | null; accessToken: string | null }>();
-
   test("Apple でログインした人を削除すると、正しい client secret で Apple の refresh token を失効させる", async () => {
     const browser = await signIn("apple", appleMe);
     const tokens = await appleTokensIn(await userIdOf(browser));
@@ -391,17 +465,61 @@ describe("Apple のトークンの失効", () => {
       const userId = await userIdOf(browser);
       const tokens = await appleTokensIn(userId);
       providers.failAppleRevocations(failure);
-      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const logs = captureLogs();
 
       const res = await deleteAccount(browser);
 
       expect(res.status).toBe(200);
       expect(await authRowsOf(userId)).toMatchObject({ user: 0, session: 0, account: 0 });
       expect(providers.appleRevocations()).toEqual([]);
-      expect(logged).toHaveBeenCalledTimes(1);
-      const output = JSON.stringify(logged.mock.calls);
-      expect(output).not.toContain(tokens?.refreshToken);
-      expect(output).not.toContain(tokens?.accessToken);
+      expect(logs()).toContain("Apple のトークンを失効させ");
+      expectNoAppleSecretsIn(logs(), tokens);
+    },
+  );
+
+  test("Apple のトークンが refresh token も access token も無ければ、Apple を呼ばずに消す", async () => {
+    const browser = await signIn("apple", appleMe);
+    const userId = await userIdOf(browser);
+    await env.DB.prepare(
+      `update "account" set "refreshToken" = null, "accessToken" = '' where "userId" = ?`,
+    )
+      .bind(userId)
+      .run();
+
+    expect((await deleteAccount(browser)).status).toBe(200);
+
+    expect(providers.appleRevocations()).toEqual([]);
+    expect(
+      vi.mocked(globalThis.fetch).mock.calls.map(([input]) => new Request(input).url),
+    ).not.toContain("https://appleid.apple.com/auth/revoke");
+    expect(await authRowsOf(userId)).toMatchObject({ user: 0, session: 0, account: 0 });
+  });
+
+  test.each([
+    { problem: "Apple の設定が形に合わない", env: { APPLE_TEAM_ID: "not-a-team" } },
+    {
+      problem: "Apple の鍵が壊れていて client secret を作れない",
+      env: { APPLE_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----" },
+    },
+  ])(
+    "$problem ときも、Apple を呼ばずに消し終え、ログに鍵とトークンを出さない",
+    async ({ env: broken }) => {
+      const browser = await signIn("apple", appleMe);
+      const userId = await userIdOf(browser);
+      const tokens = await appleTokensIn(userId);
+      const cookie = await cookieOfAnotherDevice();
+      const logs = captureLogs();
+
+      const res = await requestWith({ ...providers.appleBindings, ...broken })("/api/account", {
+        method: "DELETE",
+        headers: { cookie },
+      });
+
+      expect(res.status).toBe(200);
+      expect(providers.appleRevocations()).toEqual([]);
+      expect(await authRowsOf(userId)).toMatchObject({ user: 0, session: 0, account: 0 });
+      expect(logs()).toContain("Apple のトークンを失効させずにアカウントを消す");
+      expectNoAppleSecretsIn(logs(), tokens);
     },
   );
 
