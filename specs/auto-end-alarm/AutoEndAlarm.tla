@@ -14,7 +14,7 @@
 (* なったら Ended」とだけ写す。これがコードで成り立つことは                *)
 (* .agents/skills/session-history の網羅検査が確かめている。               *)
 (***************************************************************************)
-EXTENDS Naturals
+EXTENDS Naturals, Sequences
 
 CONSTANTS
     RequestUntil,   \* 要求が来うる最後の時刻
@@ -27,7 +27,7 @@ CONSTANTS
     Bug             \* 壊したモデル。"None" が実装どおり（.agents/skills/auto-end-alarm の表）
 
 Bugs == {"None", "RearmOnlyOnStart", "SplitCommit", "OffByOne", "CloseOnAlarm",
-         "IgnoreMarkOnRestart", "RewipeMarker"}
+         "IgnoreMarkOnRestart", "RewipeMarker", "AlarmBeforeWipe"}
 
 ASSUME Bug \in Bugs
 
@@ -59,12 +59,12 @@ VARIABLES
     lastRun,    \* 最後の #run が何をしたか（性質を状態として書くための記録）
     fence,      \* UserDO の #deleted（メモリ）。削除を始めたら TRUE。起き直すと削除した印から読み直す
     marked,     \* 削除した印（storage の account_deleted）。起き直しても残る
-    wiping,     \* deleteAllRecords が storage を消し、まだ印を置いていない
+    pending,    \* 走っている deleteAllRecords の残りの手順（"Wipe"・"Alarm"・"Mark" の列）。走っていなければ <<>>
     acked,      \* deleteAllRecords が終わり、アカウントの削除の経路が D1 の user を消しに進んだ
     deletions,  \* これまでの削除の要求の数
     restarts    \* これまでに UserDO が起き直した数
 
-deletionVars == <<fence, marked, wiping, acked, deletions, restarts>>
+deletionVars == <<fence, marked, pending, acked, deletions, restarts>>
 vars == <<now, session, alarm, handler, unapplied, requests, failures, lastRun, deletionVars>>
 
 (***************************************************************************)
@@ -123,9 +123,14 @@ Run(op, due, isAlarm) ==
        ELSE /\ alarm' = IF rearms THEN AlarmAfter(schedule) ELSE alarm
             /\ UNCHANGED unapplied
 
+\* deleteAllRecords が走っていない。その storage の操作（deleteAll・deleteAlarm）のあいだは入力のゲートが閉じ、
+\* 要求も alarm() も届かない（UserDO が止まって起き直すことはある）
+DeletionIdle == pending = <<>>
+
 \* 画面・MCP・ジャーナルからの完了などから来る要求。すべて #run を通る。
 \* 削除を始めた UserDO では、#run がトランザクションの前に例外で断る（削除の前に認証を通って遅れて届いた要求）
 Request(op, due) ==
+    /\ DeletionIdle
     /\ IF fence
        THEN UNCHANGED <<session, alarm, unapplied, lastRun>>
        ELSE Run(op, due, FALSE)
@@ -146,6 +151,7 @@ Fire ==
 \* alarm()（user-do.ts）。#run(() => undefined) を走らせる。削除を始めた UserDO では何もしない
 AlarmSucceeds ==
     /\ handler.kind = "Firing"
+    /\ DeletionIdle
     /\ IF fence
        THEN UNCHANGED <<session, alarm, unapplied, lastRun>>
        ELSE Run("Read", 0, TRUE)
@@ -157,6 +163,7 @@ AlarmSucceeds ==
 \* 鳴ってから走るまでに要求が alarm を張り直していれば、そちらが残る
 AlarmFails ==
     /\ handler.kind = "Firing"
+    /\ DeletionIdle
     /\ ~fence
     /\ failures < MaxFailures
     /\ failures' = failures + 1
@@ -185,35 +192,42 @@ Tick ==
 (***************************************************************************)
 (* アカウントの削除（user-do.ts の deleteAllRecords、ADR 0037）             *)
 (*                                                                         *)
-(* #deleted を立て、同期の接続を閉じ、印がなければ deleteAlarm と          *)
-(* deleteAll（印も消える）のあとに印を置く。storage の操作のあいだは入力の *)
-(* ゲートで要求も alarm() も割り込めないが、deleteAll と印のあいだで       *)
-(* UserDO が止まる（起き直す）ことはある。だから消すことと印を置くことを   *)
-(* 別のアクションにする。印を置き終えたら、経路は D1 の user を消しに進む。*)
-(* RewipeMarker は、印があっても消し直す実装。                             *)
+(* #deleted を立て、同期の接続を閉じ、印がなければ deleteAll（印も消える） *)
+(* → deleteAlarm → 印を置く、の順に進める。storage の操作のあいだは入力の  *)
+(* ゲートで要求も alarm() も割り込めないが、手順のあいだで UserDO が止まる *)
+(* （起き直す）ことはある。だから手順を1つずつのアクションにする。         *)
+(* 印を置き終えたら、経路は D1 の user を消しに進む。                      *)
+(* RewipeMarker は、印があっても消し直す実装。AlarmBeforeWipe は、         *)
+(* deleteAlarm を deleteAll より先に呼ぶ実装。                             *)
 (***************************************************************************)
+DeletionSteps == IF Bug = "AlarmBeforeWipe" THEN <<"Alarm", "Wipe", "Mark">>
+                 ELSE <<"Wipe", "Alarm", "Mark">>
+
 StartDeletion ==
     /\ deletions < MaxDeletions
-    /\ ~wiping
+    /\ pending = <<>>
     /\ deletions' = deletions + 1
     /\ fence' = TRUE
     /\ IF marked /\ Bug /= "RewipeMarker"
        THEN /\ acked' = TRUE
-            /\ UNCHANGED <<session, alarm, marked, wiping>>
-       ELSE /\ session' = NoSession
-            /\ alarm' = Unset
-            /\ marked' = FALSE
-            /\ wiping' = TRUE
+            /\ UNCHANGED pending
+       ELSE /\ pending' = DeletionSteps
             /\ UNCHANGED acked
-    /\ UNCHANGED <<now, handler, unapplied, requests, failures, lastRun, restarts>>
+    /\ UNCHANGED <<now, session, alarm, handler, unapplied, requests, failures, lastRun, marked, restarts>>
 
-FinishDeletion ==
-    /\ wiping
-    /\ wiping' = FALSE
-    /\ marked' = TRUE
-    /\ acked' = TRUE
-    /\ UNCHANGED <<now, session, alarm, handler, unapplied, requests, failures, lastRun,
-                   fence, deletions, restarts>>
+\* deleteAllRecords の次の手順。deleteAll は記録と印を、deleteAlarm は alarm を消し、最後に印を置く
+DeletionStep ==
+    /\ pending /= <<>>
+    /\ pending' = Tail(pending)
+    /\ CASE Head(pending) = "Wipe"  -> /\ session' = NoSession
+                                       /\ marked' = FALSE
+                                       /\ UNCHANGED <<alarm, acked>>
+          [] Head(pending) = "Alarm" -> /\ alarm' = Unset
+                                       /\ UNCHANGED <<session, marked, acked>>
+          [] Head(pending) = "Mark"  -> /\ marked' = TRUE
+                                       /\ acked' = TRUE
+                                       /\ UNCHANGED <<session, alarm>>
+    /\ UNCHANGED <<now, handler, unapplied, requests, failures, lastRun, fence, deletions, restarts>>
 
 \* UserDO が休止・退去から起き直す（コンストラクタ）。#deleted は削除した印から読み直し、印がなければ
 \* テーブルを作る。消している途中で止まれば、その deleteAllRecords は終わらない（経路は失敗を返し、D1 の user は残る）。
@@ -222,7 +236,7 @@ Restart ==
     /\ restarts < MaxRestarts
     /\ restarts' = restarts + 1
     /\ fence' = IF Bug = "IgnoreMarkOnRestart" THEN FALSE ELSE marked
-    /\ wiping' = FALSE
+    /\ pending' = <<>>
     /\ UNCHANGED <<now, session, alarm, handler, unapplied, requests, failures, lastRun,
                    marked, acked, deletions>>
 
@@ -237,7 +251,7 @@ Init ==
     /\ lastRun = [now |-> 0, op |-> "Read", closed |-> NotClosed, schedule |-> NotScheduled]
     /\ fence = FALSE
     /\ marked = FALSE
-    /\ wiping = FALSE
+    /\ pending = <<>>
     /\ acked = FALSE
     /\ deletions = 0
     /\ restarts = 0
@@ -255,16 +269,18 @@ Next ==
     \/ AlarmFails
     \/ \E u \in unapplied : ApplySchedule(u)
     \/ StartDeletion
-    \/ FinishDeletion
+    \/ DeletionStep
     \/ Restart
     \/ Tick
 
-\* 要求は来なくなってよい（公平性なし）。時間・alarm・alarm() の実行・後回しの setAlarm は止まらない
+\* 要求も削除も来なくなってよい（公平性なし）。時間・alarm・alarm() の実行・後回しの setAlarm は止まらない。
+\* 走り始めた deleteAllRecords も、UserDO が止まらなければ最後まで進む（storage の操作は終わる）
 Fairness ==
     /\ WF_vars(Tick)
     /\ WF_vars(Fire)
     /\ WF_vars(AlarmSucceeds \/ AlarmFails)
     /\ WF_vars(\E u \in unapplied : ApplySchedule(u))
+    /\ WF_vars(DeletionStep)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -281,7 +297,7 @@ TypeOK ==
     /\ failures \in 0..MaxFailures
     /\ fence \in BOOLEAN
     /\ marked \in BOOLEAN
-    /\ wiping \in BOOLEAN
+    /\ Len(pending) <= 3
     /\ acked \in BOOLEAN
     /\ deletions \in 0..MaxDeletions
     /\ restarts \in 0..MaxRestarts

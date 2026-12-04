@@ -96,6 +96,11 @@ const BROKEN = [
     bounds: { Bug: '"RewipeMarker"' },
     fails: "DeletedStaysEmpty",
   },
+  {
+    name: "削除で、記録を消す前に alarm を外す",
+    bounds: { Bug: '"AlarmBeforeWipe"' },
+    fails: "OpenSessionIsWatched",
+  },
 ];
 
 const findJava = () => {
