@@ -10,9 +10,10 @@ import { SyncMessage } from "../domain/sync-message.ts";
  * - 届いた同期メッセージはスキーマで検証してから `onMessage` に渡す。合わないものは捨てる
  * - 切れたら、間隔を延ばしながら（最大30秒）繋ぎ直す
  * - アカウントの削除で閉じられたとき（`ACCOUNT_DELETED_CLOSE_CODE`）と、繋がる前に切れたとき（ハンドシェイクで
- *   断られたか、届かなかった）は、ログインが続いているかを `confirmSignedIn` で確かめる。ブラウザの WebSocket は
+ *   断られたか、届かなかった）は、繋ぎ直しを待ちながら、ログインが続いているかを確かめる。ブラウザの WebSocket は
  *   ハンドシェイクのステータスを読めないので、削除したアカウントの 401 はほかの通信で知る（Issue #170）。
- *   切れていたときの移り先は確かめた側が決め、ここは繋ぎ直しを続ける。繋がったあとのふつうの切断では確かめない
+ *   切れていれば繋ぎ直しをやめて `onSignedOut` を呼ぶ。確かめている間は重ねて確かめない。
+ *   繋がったあとのふつうの切断では確かめない
  * - スリープなどで切れたことに気づけない接続を見つけるため、一定間隔で `ping` を送り、
  *   `pong` が返らなければ切って繋ぎ直す
  */
@@ -61,16 +62,29 @@ type Phase =
   /** `close` を呼んだ。もう繋がない */
   | Readonly<{ kind: "Closed" }>;
 
-/**
- * `confirmSignedIn` は、ログインが続いているかを確かめる（`GET /api/me`）。切れていれば、ログインが切れたときの
- * 流れに移るのは確かめた側
- */
+/** ログインが続いているかを確かめた結果 */
+export type SignInCheck =
+  /** ログインが切れていた（401） */
+  | Readonly<{ kind: "SignedOut" }>
+  /** 切れているとは言えない（続いていた、通じなかった、ほかの失敗） */
+  | Readonly<{ kind: "NotSignedOut" }>;
+
+/** ログインが切れていないかを確かめる窓口 */
+export type SignInWatch = Readonly<{
+  /** `GET /api/me` で確かめる */
+  check: () => Promise<SignInCheck>;
+  /** 切れていたとき、繋ぎ直しをやめたあとに呼ぶ。`close` したあとに分かったときは呼ばない */
+  onSignedOut: () => void;
+}>;
+
 export const connectSync = (
   handlers: SyncHandlers,
   openSocket: OpenSyncSocket,
-  confirmSignedIn: () => void,
+  signIn: SignInWatch,
 ): SyncConnection => {
   let phase: Phase;
+  /** ログインが続いているかを確かめている */
+  let checking = false;
   /** 続けて失敗した回数。繋がったら 0 に戻す */
   let failures = 0;
   let pingTimer: ReturnType<typeof setInterval> | undefined;
@@ -139,14 +153,50 @@ export const connectSync = (
         if (!isCurrent(socket)) {
           return;
         }
-        if (code === ACCOUNT_DELETED_CLOSE_CODE || phase.kind === "Connecting") {
-          confirmSignedIn();
-        }
+        const suspectSignedOut = code === ACCOUNT_DELETED_CLOSE_CODE || phase.kind === "Connecting";
         stopHeartbeat();
         scheduleReconnect();
+        if (suspectSignedOut) {
+          void confirmSignedIn();
+        }
       },
     });
     phase = { kind: "Connecting", socket };
+  }
+
+  const close = () => {
+    switch (phase.kind) {
+      case "Waiting":
+        clearTimeout(phase.timer);
+        break;
+      case "Connecting":
+      case "Open":
+        discard(phase.socket);
+        break;
+      case "Closed":
+        break;
+    }
+    phase = { kind: "Closed" };
+  };
+
+  async function confirmSignedIn() {
+    if (checking) {
+      return;
+    }
+    checking = true;
+    const result = await signIn.check();
+    checking = false;
+    if (phase.kind === "Closed") {
+      return;
+    }
+    switch (result.kind) {
+      case "SignedOut":
+        close();
+        signIn.onSignedOut();
+        return;
+      case "NotSignedOut":
+        return;
+    }
   }
 
   connect();
@@ -167,19 +217,6 @@ export const connectSync = (
           return;
       }
     },
-    close: () => {
-      switch (phase.kind) {
-        case "Waiting":
-          clearTimeout(phase.timer);
-          break;
-        case "Connecting":
-        case "Open":
-          discard(phase.socket);
-          break;
-        case "Closed":
-          break;
-      }
-      phase = { kind: "Closed" };
-    },
+    close,
   };
 };
