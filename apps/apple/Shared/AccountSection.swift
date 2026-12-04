@@ -107,20 +107,18 @@ struct AccountSection<Services: RecordStoreServices>: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            // Form の1行に Button を2つ並べると行タップと競合しうるので、ボタンごとに行を分ける
+            // Form の1行に Button を2つ並べると行タップと競合しうるので、ボタンごとに行を分ける。
+            // 2つのボタンは同じ形（SignInButtonStyle）にし、あいだの余白は行の上下の余白を詰めて、ほかの行より広くしない（Issue #159）
             SignInWithAppleButton { Task { await model.signIn(.apple) } }
                 .accessibilityIdentifier("account.signIn.apple")
                 .listRowSeparator(.hidden, edges: .bottom)
-            Button { Task { await model.signIn(.google) } } label: {
-                Text("Google でログイン")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.roundedRectangle(radius: 10))
-            // UI テストはこれまでの「ログインして同期」と同じ名前で、ログインのボタンを押す
-            .accessibilityIdentifier("account.signIn")
-            .listRowSeparator(.hidden, edges: .top)
+                .listRowInsets(.bottom, 4)
+            Button("Google でログイン") { Task { await model.signIn(.google) } }
+                .buttonStyle(SignInButtonStyle(foreground: .accentColor, background: Color(uiColor: .tertiarySystemFill)))
+                // UI テストはこれまでの「ログインして同期」と同じ名前で、ログインのボタンを押す
+                .accessibilityIdentifier("account.signIn")
+                .listRowSeparator(.hidden, edges: .top)
+                .listRowInsets(.top, 4)
         #endif
     }
 }
@@ -135,22 +133,26 @@ struct AccountSection<Services: RecordStoreServices>: View {
         @Environment(\.colorScheme) private var colorScheme
 
         var body: some View {
+            let dark = colorScheme == .dark
             Button(action: action) {
                 Label("Appleでサインイン", systemImage: "apple.logo")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .buttonStyle(AppleButtonStyle(dark: colorScheme == .dark))
+            .buttonStyle(SignInButtonStyle(foreground: dark ? .black : .white, background: dark ? .white : .black))
         }
     }
 
-    private struct AppleButtonStyle: ButtonStyle {
-        let dark: Bool
+    /// ログインのボタンの形。Apple と Google のボタンの高さ・幅・角の丸みを、ここだけで決めてそろえる（Issue #159）。
+    /// 標準の `.bordered` は文言のまわりに余白を足すので、Apple のボタンより縦に大きくなる。色だけをボタンごとに選ぶ
+    private struct SignInButtonStyle: ButtonStyle {
+        let foreground: Color
+        let background: Color
 
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
-                .foregroundStyle(dark ? Color.black : .white)
-                .background(dark ? Color.white : .black, in: .rect(cornerRadius: 10))
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(foreground)
+                .background(background, in: .rect(cornerRadius: 10))
                 .contentShape(.rect(cornerRadius: 10))
                 .opacity(configuration.isPressed ? 0.7 : 1)
         }

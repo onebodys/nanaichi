@@ -89,6 +89,41 @@ final class PhoneAccountTests: XCTestCase {
         tap(app.buttons["account.signIn"], until: .reads(app, "account.email", "owner@example.com"), failsOn: refusal(app))
     }
 
+    /// Apple と Google のログインのボタンは、押したほうのログインだけを始める。Apple のボタンからログインすると、
+    /// アカウントの記録先に替わってセッションを始められる（Issue #158、ADR 0036）。
+    /// 代わりのアカウントは Apple でログインすると Apple のメールアドレスを、Google でログインすると owner@example.com を答えるので、
+    /// どちらのログインが始まったかをメールアドレスで見分ける
+    @MainActor
+    func testEachSignInButtonStartsOnlyItsOwnSignIn() throws {
+        let app = launch(stub: true)
+        openAccount(app)
+        waitFor(app, "account.email", toRead: "owner@example.com")
+        tap(
+            app.buttons["account.signOut"],
+            until: .appears(app.buttons["account.signIn.apple"], failure: "ログアウトしても Apple のログインのボタンが出ない"),
+            failsOn: refusal(app))
+        XCTAssertTrue(app.buttons["account.signIn"].exists, "Google のログインのボタンがない")
+
+        tap(
+            app.buttons["account.signIn.apple"], until: .reads(app, "account.email", "owner@privaterelay.appleid.com"),
+            failsOn: refusal(app))
+        XCTAssertTrue(
+            app.staticTexts["記録はアカウントに保存され、他の端末と同期します。"].exists, "Apple でログインしても、アカウントの記録先に替わらない")
+        attachScreenshot(named: "16b-アカウント（Apple でログイン中）")
+        closeAccount(app)
+        // アカウントの記録先でセッションを始められる
+        startSession(app)
+        tap(
+            app.buttons["operation.End"], until: .appears(app.buttons["timer.start"], failure: "セッションが終わらない"),
+            failsOn: [app.staticTexts["timer.error"]])
+
+        openAccount(app)
+        tap(
+            app.buttons["account.signOut"], until: .appears(app.buttons["account.signIn"], failure: "ログアウトしても戻らない"),
+            failsOn: refusal(app))
+        tap(app.buttons["account.signIn"], until: .reads(app, "account.email", "owner@example.com"), failsOn: refusal(app))
+    }
+
     /// ログインした直後に、この iPhone の閉じたセッションを取り込むかを確かめ、取り込むとこの iPhone から消える（ADR 0020）。
     /// 代わりのアカウントは、どのセッションも取り込んだと答える
     @MainActor

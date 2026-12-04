@@ -1,6 +1,6 @@
 import XCTest
 
-/// iPhone のタイマーの画面が、どの状態でもスクロールせずに収まる（Issue #121）。
+/// iPhone のタイマーの画面が、どの状態でもスクロールせずに収まる（Issue #121）。アカウントの画面のログインのボタンの形もここで確かめる（Issue #159）。
 ///
 /// いちばん小さい iPhone SE（`sh scripts/ui-test.sh iphone-se`）と iPhone 17 で流し、状態ごとに画面を撮る。
 /// 動いているフェーズ（集中・ジャーナル・休憩）は時計を遅くして確かめ、確かめる間に終わらないようにする。
@@ -159,6 +159,31 @@ final class PhoneLayoutTests: XCTestCase {
         attachScreenshot(named: "L12-アカウントの画面を閉じたあとに開いた記入のシート")
         tap(app.buttons["journal.close"], until: .disappears(body, failure: "記入のシートが閉じない"))
         tap(app.buttons["toolbar.journal"], until: .appears(body, failure: "鉛筆のボタンで記入のシートが開かない"))
+    }
+
+    /// アカウントの画面（ログインしていない）で、Apple と Google のログインのボタンが同じ高さ・同じ幅で別々の行に並び、
+    /// あいだの余白がほかの行より広くない（Issue #159）。SE と iPhone 17 の両方で撮る
+    @MainActor
+    func testSignInButtonsHaveTheSameShape() throws {
+        clock = ScaledClock(origin: realNow(), scale: slow)
+        let app = application(resetting: true, manualAdvance: "")
+        launch(app, until: .appears(app.buttons["timer.start"], failure: "ホームが開かない"))
+        tap(app.buttons["toolbar.account"], until: .appears(app.buttons["account.close"], failure: "アカウントの画面が開かない"))
+        XCTAssertTrue(app.buttons["account.signIn"].waitForExistence(timeout: 5), "ログインのボタンがない")
+        assertFits(app, ["account.signIn.apple", "account.signIn"], named: "L13-アカウント（ログインのボタン）")
+
+        guard let root = try? app.snapshot() else { return XCTFail("画面の階層を写せない") }
+        let elements = descendantsOf(root)
+        guard let apple = elements.first(where: { $0.identifier == "account.signIn.apple" })?.frame,
+            let google = elements.first(where: { $0.identifier == "account.signIn" })?.frame
+        else { return XCTFail("ログインのボタンが出ない") }
+        XCTAssertEqual(apple.height, google.height, accuracy: 1, "ログインのボタンの高さがそろわない: Apple \(apple)、Google \(google)")
+        XCTAssertEqual(apple.width, google.width, accuracy: 1, "ログインのボタンの幅がそろわない: Apple \(apple)、Google \(google)")
+        XCTAssertEqual(apple.minX, google.minX, accuracy: 1, "ログインのボタンの左端がそろわない: Apple \(apple)、Google \(google)")
+        // XCUITest が読む枠は Form の行（ボタンと行の上下の余白）。別々の行にあり（重ならず Apple が上）、
+        // 行は 44pt のボタンに余白を足して 64pt 以下（2つのボタンのあいだを詰め、ほかの行より広くしない。前は 74pt と 88pt）
+        XCTAssertGreaterThanOrEqual(google.minY, apple.maxY - 1, "ログインのボタンが同じ行にある: Apple \(apple)、Google \(google)")
+        XCTAssertLessThanOrEqual(apple.height, 64, "ログインのボタンの行が高く、あいだの余白が広い: Apple \(apple)、Google \(google)")
     }
 
     /// セッション中にいつも出るもの。操作のボタンは `assertFits` がその場にあるものを数える
