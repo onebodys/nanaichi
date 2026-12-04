@@ -144,7 +144,13 @@ final class RecordStoreModel<Services: RecordStoreServices> {
     private func loadUser(_ signedIn: SignedIn, id: UUID) async {
         let result = await signedIn.user()
         guard isCurrent(id) else { return }
-        account = .signedIn(Loadable.loading.replacing(with: result))
+        // 読み込んでいる間にアカウントの削除やログアウトを始めていたら、その様子のまま名前だけを入れる
+        let user = Loadable.loading.replacing(with: result)
+        switch account {
+        case .signedIn: account = .signedIn(user)
+        case .deletingAccount: account = .deletingAccount(user)
+        case .signedOut, .signingIn, .signingOut: break
+        }
     }
 
     private func isCurrent(_ id: UUID) -> Bool {
@@ -229,7 +235,8 @@ final class RecordStoreModel<Services: RecordStoreServices> {
         switch result {
         case .success: open(.device)
         case .failure(let error):
-            account = .signedIn(user)
+            // 削除している間に読み込み終えた名前を残す
+            if case .deletingAccount(let latest) = account { account = .signedIn(latest) }
             accountMessage = accountDeletionFailureMessageOf(error)
         }
     }

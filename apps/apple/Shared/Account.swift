@@ -84,7 +84,8 @@ extension AccountGateway {
                 deleteAccount: {
                     let result = await backend.deleteAccount()
                     if case .success = result {
-                        try? tokens.delete()
+                        // 待っている間にログインが切れて、もう一度ログインしたときのトークンは消さない
+                        if (try? tokens.load()) == token { try? tokens.delete() }
                         await backend.close()
                     }
                     return result
