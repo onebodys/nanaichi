@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import * as v from "valibot";
 import { TagName } from "../domain/tag.ts";
 import {
+  accountDeletionFailedMessageOf,
   backgroundTimerLabelOf,
   permissionNoteOf,
   tagDeletionActionOf,
@@ -93,6 +94,23 @@ describe("タグの削除", () => {
     expect(tagDeletionActionOf({ kind: "Detach" })).toBe("外して削除");
     expect(tagDeletionActionOf({ kind: "Reassign", to: v.parse(TagName.schema, "本") })).toBe(
       "#本 に付け替えて削除",
+    );
+  });
+});
+
+describe("アカウントの削除に失敗したときの文言", () => {
+  test("通信できなかったときは、つながってからやり直すよう促す", () => {
+    expect(accountDeletionFailedMessageOf({ kind: "Unreachable" })).toBe(
+      "通信できなかったので、アカウントを削除できませんでした。つながってから、もう一度お試しください。",
+    );
+  });
+
+  test("断られたときと応答が読めないときは、やり直すよう促す", () => {
+    expect(accountDeletionFailedMessageOf({ kind: "Rejected", code: "RATE_LIMITED" })).toBe(
+      "アカウントを削除できませんでした。もう一度お試しください。",
+    );
+    expect(accountDeletionFailedMessageOf({ kind: "Broken" })).toBe(
+      "アカウントを削除できませんでした。もう一度お試しください。",
     );
   });
 });

@@ -1,5 +1,9 @@
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
+import { Result } from "@praha/byethrow";
 import { createAuthClient } from "better-auth/react";
+import type { BackendError } from "../domain/backend.ts";
+import type { DeletedAccount } from "../domain/deleted-account.ts";
+import { requestAccountDeletion } from "./remote-backend.ts";
 
 /**
  * SPA と API は同じ Worker から配信されるので、baseURL はブラウザの origin でよい。
@@ -18,6 +22,26 @@ export const signOut = async () => {
   signingOut = true;
   await authClient.signOut();
   window.location.href = "/";
+};
+
+/**
+ * アカウントを削除する（GLOSSARY「アカウントの削除」、ADR 0037）。消せたらログアウトと同じく、ホームに戻り、この端末の記録を開く。
+ * 消せなければ失敗を返し、画面に残る。ログインが切れていたら、ログイン画面へ送る
+ */
+export const deleteAccount = async (): Promise<Result.Result<DeletedAccount, BackendError>> => {
+  // 消し終えると、飛んでいたほかの通信が 401 になる。その失敗で移動先（`/`）を上書きしない（ログアウトと同じ）
+  signingOut = true;
+  const result = await requestAccountDeletion({
+    onSignedOut: () => {
+      window.location.href = "/login";
+    },
+  });
+  if (Result.isSuccess(result)) {
+    window.location.href = "/";
+  } else {
+    signingOut = false;
+  }
+  return result;
 };
 
 /**

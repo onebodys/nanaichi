@@ -10,7 +10,7 @@ import { Stats } from "../domain/stats.ts";
 import { TagName } from "../domain/tag.ts";
 import { TaggedEntries } from "../domain/tagged-entries.ts";
 import { Timeline } from "../domain/timeline.ts";
-import { createImportApi, createRemoteBackend } from "./remote-backend.ts";
+import { createImportApi, createRemoteBackend, requestAccountDeletion } from "./remote-backend.ts";
 import { ImportBatch } from "../domain/import.ts";
 import type { OpenSyncSocket } from "./sync-connection.ts";
 import { SyncMessage } from "../domain/sync-message.ts";
@@ -637,5 +637,47 @@ describe("取り込みの束の送信", () => {
     const { api } = importApiReplying(() => Response.json({ outcomes: [{ kind: "Imported" }] }));
 
     expect(await api.sendBatch(batch)).toEqual(Result.fail({ kind: "Broken" }));
+  });
+});
+
+describe("アカウントの削除", () => {
+  /** サーバーと同じく本文を JSON にして返す fetch で、アカウントを削除する。呼ばれたパスとリクエストを記録する */
+  const deleteWith = (status: number, body: unknown) => {
+    const requests: Array<Readonly<{ path: string; init: RequestInit | undefined }>> = [];
+    let signedOut = 0;
+    const result = requestAccountDeletion({
+      fetchApi: async (path, init) => {
+        requests.push({ path, init });
+        return new Response(JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        });
+      },
+      onSignedOut: () => {
+        signedOut += 1;
+      },
+    });
+    return { result, requests, signedOut: () => signedOut };
+  };
+
+  test("DELETE /api/account を送り、消し終えたら成功を返す", async () => {
+    const { result, requests } = deleteWith(200, { deleted: true });
+
+    expect(await result).toEqual(Result.succeed({ deleted: true }));
+    expect(requests).toEqual([{ path: "/api/account", init: { method: "DELETE" } }]);
+  });
+
+  test("応答が消し終えた形でなければ Broken を返す", async () => {
+    expect(await deleteWith(200, {}).result).toEqual(Result.fail({ kind: "Broken" }));
+    expect(await deleteWith(200, { deleted: false }).result).toEqual(
+      Result.fail({ kind: "Broken" }),
+    );
+  });
+
+  test("ログインが切れていたら、ログイン切れを知らせて UNAUTHENTICATED の Rejected を返す", async () => {
+    const { result, signedOut } = deleteWith(401, { error: "UNAUTHENTICATED" });
+
+    expect(await result).toEqual(Result.fail({ kind: "Rejected", code: "UNAUTHENTICATED" }));
+    expect(signedOut()).toBe(1);
   });
 });

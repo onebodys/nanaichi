@@ -2,6 +2,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { Result } from "@praha/byethrow";
 import { AdvanceModeJsonSchema } from "../domain/advance-mode.ts";
 import { ApiErrorBodyJsonSchema } from "../domain/api-error.ts";
+import { DeletedAccountJsonSchema, type DeletedAccount } from "../domain/deleted-account.ts";
 import { ImportBatch, ImportReceiptJsonSchema, type ImportReceipt } from "../domain/import.ts";
 import { schemaResult } from "../domain/schema-result.ts";
 import { DeletedJournalEntryJsonSchema, JournalEntryJsonSchema } from "../domain/journal-entry.ts";
@@ -181,6 +182,18 @@ export const createRemoteBackend = ({
     subscribe: (handlers) => connectSync(handlers, openSocket ?? openBrowserSocket(syncUrl())),
   };
 };
+
+/**
+ * アカウントの削除（`DELETE /api/account`、GLOSSARY「アカウントの削除」、ADR 0037）の通信。
+ * アカウントの記録先でだけ使うので、`Backend` には載せない
+ */
+export const requestAccountDeletion = ({
+  fetchApi,
+  onSignedOut,
+}: Omit<RemoteBackendDeps, "openSocket">): Result.ResultAsync<DeletedAccount, BackendError> =>
+  requestApi(fetchApi, onSignedOut)("/api/account", DeletedAccountJsonSchema, {
+    method: "DELETE",
+  });
 
 /** 取り込みの束を送って失敗したとき。429 だけは待てば通るので、待つ時間とともに分ける */
 export type ImportCallError =

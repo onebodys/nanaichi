@@ -11,8 +11,9 @@ import {
   type AlertTone,
 } from "./alert-settings.ts";
 import { AdvanceMode } from "../domain/advance-mode.ts";
+import type { BackendError } from "../domain/backend.ts";
 import { TagName, type TagDeletion, type TagUsage } from "../domain/tag.ts";
-import { signOut } from "./auth-client.ts";
+import { deleteAccount, signOut } from "./auth-client.ts";
 import { Button, LinkButton } from "./components/ui/button.tsx";
 import {
   Select,
@@ -52,6 +53,7 @@ import {
   type PhaseAlert,
 } from "./phase-alert.ts";
 import {
+  accountDeletionFailedMessageOf,
   advanceChoiceLabelOf,
   entryCountLabelOf,
   permissionNoteOf,
@@ -626,6 +628,67 @@ const DeviceRecordsRows = () => {
   }
 };
 
+/** 確かめのダイアログで「削除する」を押したあと。消せたらページごとホームへ移るので、消し終えた状態はない */
+type AccountDeletion =
+  | Readonly<{ kind: "Idle" }>
+  | Readonly<{ kind: "Deleting" }>
+  | Readonly<{ kind: "Failed"; error: BackendError }>;
+
+/**
+ * アカウントの削除（GLOSSARY「アカウントの削除」、ADR 0037）。消えるものを書いた確かめを1回だけ出し、「削除する」ですぐに消す。
+ * もう一度のログインや文字の入力は求めない
+ */
+const AccountDeletionRow = () => {
+  const [deletion, setDeletion] = useState<AccountDeletion>({ kind: "Idle" });
+  const start = async () => {
+    setDeletion({ kind: "Deleting" });
+    const result = await deleteAccount();
+    if (Result.isFailure(result)) {
+      setDeletion({ kind: "Failed", error: result.error });
+    }
+  };
+  return (
+    <>
+      <Row
+        label="アカウントの削除"
+        description={
+          deletion.kind === "Deleting"
+            ? "削除しています…"
+            : "記録と設定をすべて消し、すべての端末でログアウトします。"
+        }
+      >
+        <AlertDialog>
+          <AlertDialogTrigger
+            render={<Button variant="destructive" disabled={deletion.kind === "Deleting"} />}
+          >
+            アカウントを削除
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>アカウントを削除しますか？</AlertDialogTitle>
+              <AlertDialogDescription>
+                このアカウントのタイマーの記録・ジャーナル・タスク・設定がすべて消え、元に戻せません。MCP
+                の連携の許可も消えます。ほかの端末でもログアウトします。この端末の、ログインしていないときの記録はそのまま残ります。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>キャンセル</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={() => void start()}>
+                削除する
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </Row>
+      {deletion.kind === "Failed" && (
+        <p role="alert" className="px-5 pb-3 text-sm text-destructive">
+          {accountDeletionFailedMessageOf(deletion.error)}
+        </p>
+      )}
+    </>
+  );
+};
+
 const AccountSection = () => {
   const recordStore = useRecordStore();
   switch (recordStore.kind) {
@@ -650,6 +713,7 @@ const AccountSection = () => {
               ログアウト
             </Button>
           </Row>
+          <AccountDeletionRow />
           <DeviceRecordsRows />
         </Section>
       );

@@ -1,4 +1,5 @@
 import type { AdvanceChoice, PhaseTransition } from "../domain/advance-mode.ts";
+import type { BackendError } from "../domain/backend.ts";
 import type { InPhase } from "../domain/phase-change.ts";
 import { TAG_KINDS_MAX, type TagDeletion, type TagName } from "../domain/tag.ts";
 import type { AlertTone, Volume } from "./alert-settings.ts";
@@ -146,3 +147,18 @@ export const tagDeletionActionOf = (deletion: TagDeletion): string => {
 
 /** タグの名前を、入力欄やタイムラインと同じく `#` をつけて書く */
 export const tagLabelOf = (name: TagName): string => `#${name}`;
+
+/**
+ * アカウントを削除できなかったときの文言（GLOSSARY「アカウントの削除」）。サーバーは途中で失敗しても
+ * もう一度消せば消し切れるので（ADR 0037）、やり直しを促す
+ */
+export const accountDeletionFailedMessageOf = (error: BackendError): string => {
+  switch (error.kind) {
+    case "Unreachable":
+      return "通信できなかったので、アカウントを削除できませんでした。つながってから、もう一度お試しください。";
+    case "Rejected":
+    case "StorageFailed":
+    case "Broken":
+      return "アカウントを削除できませんでした。もう一度お試しください。";
+  }
+};
