@@ -22,7 +22,7 @@ App Store の審査の決まりは2つある。アカウントを作れるアプ
 途中で失敗しても、もう一度押せば消し切れるようにする。ログインを支える D1 の `user` を最後に消せば、それより前で失敗しても、まだログインしたまま同じ要求を送り直せる。
 
 1. D1 の `account` から、Apple のトークン（refresh token、無ければ access token）を読む。
-2. UserDO の記録をすべて消す（`deleteAllRecords`）。開いている同期の WebSocket を閉じ、自動終了の alarm を外し、`storage.deleteAll()` で SQLite ごと消してから、削除した印（`account_deleted` のテーブル）を置く。印がある UserDO は、休止から起き直してもテーブルを作り直さず、記録の読み書きを例外で断り（500）、同期の WebSocket も受けない（410）。D1 の `user` を消し終える前に認証を通った要求が、あとから届いて記録を書き戻したり、閉じたあとに同期の接続を開いたりしないようにするため。印はテーブル1つと時刻1つで、記録は含まない。
+2. UserDO の記録をすべて消す（`deleteAllRecords`）。開いている同期の WebSocket を閉じ、自動終了の alarm を外し、`storage.deleteAll()` で SQLite ごと消してから、削除した印（`account_deleted` のテーブル）を置く。印がある UserDO は、休止から起き直してもテーブルを作り直さず、記録の読み書きを例外で断り（500）、同期の WebSocket も受けない（410）。D1 の `user` を消し終える前に認証を通った要求が、あとから届いて記録を書き戻したり、閉じたあとに同期の接続を開いたりしないようにするため。印はテーブル1つと時刻1つで、記録は含まない。印があれば、続けての削除は消し直さない（消し直すと印も消え、置き直す前に止まると、起き直した UserDO が記録を作り直せる）。削除と起き直しは、自動終了の alarm の TLA+ のモデル（`specs/auto-end-alarm`、`DeletedStaysEmpty`）でも確かめる。
 3. Apple のトークンを失効させる（下の節）。
 4. D1 の `user` の行を消す。`session`・`account`・MCP の OAuth の行（`oauthConsent`・`oauthRefreshToken` など）は外部キーの連鎖で、`nativeAuthCode` は `session` からの連鎖で一緒に消える。
 
