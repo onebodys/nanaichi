@@ -1,4 +1,5 @@
 import type { SyncConnection, SyncHandlers } from "../domain/backend.ts";
+import { ACCOUNT_DELETED_CLOSE_CODE } from "../domain/deleted-account.ts";
 import { SyncMessage } from "../domain/sync-message.ts";
 
 /**
@@ -8,6 +9,10 @@ import { SyncMessage } from "../domain/sync-message.ts";
  *   画面はここでスナップショットとタイムラインを読み込み直す
  * - 届いた同期メッセージはスキーマで検証してから `onMessage` に渡す。合わないものは捨てる
  * - 切れたら、間隔を延ばしながら（最大30秒）繋ぎ直す
+ * - アカウントの削除で閉じられたとき（`ACCOUNT_DELETED_CLOSE_CODE`）と、繋がる前に切れたとき（ハンドシェイクで
+ *   断られたか、届かなかった）は、ログインが続いているかを `confirmSignedIn` で確かめる。ブラウザの WebSocket は
+ *   ハンドシェイクのステータスを読めないので、削除したアカウントの 401 はほかの通信で知る（Issue #170）。
+ *   切れていたときの移り先は確かめた側が決め、ここは繋ぎ直しを続ける。繋がったあとのふつうの切断では確かめない
  * - スリープなどで切れたことに気づけない接続を見つけるため、一定間隔で `ping` を送り、
  *   `pong` が返らなければ切って繋ぎ直す
  */
@@ -28,7 +33,12 @@ type SyncSocket = Readonly<{
 
 /** WebSocket を開き、イベントを受け取る関数を登録する（テストで差し替える。画面では `openBrowserSocket`） */
 export type OpenSyncSocket = (
-  events: Readonly<{ onOpen: () => void; onMessage: (data: unknown) => void; onClose: () => void }>,
+  events: Readonly<{
+    onOpen: () => void;
+    onMessage: (data: unknown) => void;
+    /** `code` は閉じるコード。繋がる前に切れたときはブラウザが 1006 にする */
+    onClose: (code: number) => void;
+  }>,
 ) => SyncSocket;
 
 /** ブラウザの WebSocket で `url` に繋ぐ */
@@ -38,7 +48,7 @@ export const openBrowserSocket =
     const ws = new WebSocket(url);
     ws.addEventListener("open", onOpen);
     ws.addEventListener("message", (event) => onMessage(event.data));
-    ws.addEventListener("close", onClose);
+    ws.addEventListener("close", (event) => onClose(event.code));
     return { send: (data) => ws.send(data), close: () => ws.close() };
   };
 
@@ -51,7 +61,15 @@ type Phase =
   /** `close` を呼んだ。もう繋がない */
   | Readonly<{ kind: "Closed" }>;
 
-export const connectSync = (handlers: SyncHandlers, openSocket: OpenSyncSocket): SyncConnection => {
+/**
+ * `confirmSignedIn` は、ログインが続いているかを確かめる（`GET /api/me`）。切れていれば、ログインが切れたときの
+ * 流れに移るのは確かめた側
+ */
+export const connectSync = (
+  handlers: SyncHandlers,
+  openSocket: OpenSyncSocket,
+  confirmSignedIn: () => void,
+): SyncConnection => {
   let phase: Phase;
   /** 続けて失敗した回数。繋がったら 0 に戻す */
   let failures = 0;
@@ -117,9 +135,12 @@ export const connectSync = (handlers: SyncHandlers, openSocket: OpenSyncSocket):
           handlers.onMessage(message);
         }
       },
-      onClose: () => {
+      onClose: (code) => {
         if (!isCurrent(socket)) {
           return;
+        }
+        if (code === ACCOUNT_DELETED_CLOSE_CODE || phase.kind === "Connecting") {
+          confirmSignedIn();
         }
         stopHeartbeat();
         scheduleReconnect();

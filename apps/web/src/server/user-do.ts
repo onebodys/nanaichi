@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import type { AdvanceMode } from "../domain/advance-mode.ts";
+import { ACCOUNT_DELETED_CLOSE_CODE } from "../domain/deleted-account.ts";
 import type { ImportReceipt } from "../domain/import.ts";
 import {
   JournalEntry,
@@ -355,7 +356,7 @@ export class UserDO extends DurableObject<Env> {
   }
 
   /**
-   * `DELETE /api/account`（アカウントの削除、ADR 0037）。開いている同期の接続を閉じ、記録（セッション・操作イベント・
+   * `DELETE /api/account`（アカウントの削除、ADR 0037）。開いている同期の接続を削除の閉じるコードで閉じ、記録（セッション・操作イベント・
    * ジャーナル記入・タスク・設定）をすべて消し、自動終了の alarm を外して、削除した印を置く。何度呼んでも同じ結果になる。
    *
    * 印があれば、起き直してもテーブルを作り直さない。消し始めたあとに届いた要求は、記録を書き戻さずに失敗する
@@ -365,7 +366,7 @@ export class UserDO extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) {
       // 閉じかけの接続は例外を投げる。その画面はどのみち繋ぎ直して断られるので、削除は止めない
       try {
-        ws.close(1000, "account deleted");
+        ws.close(ACCOUNT_DELETED_CLOSE_CODE, "account deleted");
       } catch {
         continue;
       }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import * as v from "valibot";
 import { SessionEventId } from "../domain/session-event.ts";
 import { Revision, Session, SessionId } from "../domain/session.ts";
+import { ACCOUNT_DELETED_CLOSE_CODE } from "../domain/deleted-account.ts";
 import { SyncMessage } from "../domain/sync-message.ts";
 import { connectSync, type OpenSyncSocket } from "./sync-connection.ts";
 
@@ -24,7 +25,8 @@ const fakeServer = () => {
   const sockets: Array<{
     open: () => void;
     receive: (data: unknown) => void;
-    drop: () => void;
+    /** 閉じられる。`code` を省くと、ブラウザがふつうの切断に付ける 1006 */
+    drop: (code?: number) => void;
     sent: Array<string>;
     closed: boolean;
   }> = [];
@@ -32,7 +34,7 @@ const fakeServer = () => {
     const socket = {
       open: onOpen,
       receive: onMessage,
-      drop: onClose,
+      drop: (code = 1006) => onClose(code),
       sent: new Array<string>(),
       closed: false,
     };
@@ -68,7 +70,7 @@ describe("接続", () => {
   test("繋がったら読み込み直すよう知らせる", () => {
     const server = fakeServer();
     const on = handlers();
-    connectSync(on, server.openSocket);
+    connectSync(on, server.openSocket, () => undefined);
 
     expect(on.onConnected).not.toHaveBeenCalled();
     server.latest().open();
@@ -79,7 +81,7 @@ describe("接続", () => {
   test("届いた同期メッセージを検証して渡す", () => {
     const server = fakeServer();
     const on = handlers();
-    connectSync(on, server.openSocket);
+    connectSync(on, server.openSocket, () => undefined);
     server.latest().open();
 
     server.latest().receive(SyncMessage.serialize(sessionChanged));
@@ -94,7 +96,7 @@ describe("接続", () => {
   ])("%s は捨てる", (_, data) => {
     const server = fakeServer();
     const on = handlers();
-    connectSync(on, server.openSocket);
+    connectSync(on, server.openSocket, () => undefined);
     server.latest().open();
 
     server.latest().receive(data);
@@ -107,7 +109,7 @@ describe("切断と繋ぎ直し", () => {
   test("切れたら1秒後に繋ぎ直し、繋がったらまた読み込み直すよう知らせる", () => {
     const server = fakeServer();
     const on = handlers();
-    connectSync(on, server.openSocket);
+    connectSync(on, server.openSocket, () => undefined);
     server.latest().open();
 
     server.latest().drop();
@@ -122,7 +124,7 @@ describe("切断と繋ぎ直し", () => {
 
   test("繋がらないまま失敗が続くと、間隔を倍にしながら最大30秒まで延ばす", () => {
     const server = fakeServer();
-    connectSync(handlers(), server.openSocket);
+    connectSync(handlers(), server.openSocket, () => undefined);
     const waited: Array<number> = [];
 
     for (let i = 0; i < 7; i++) {
@@ -141,7 +143,7 @@ describe("切断と繋ぎ直し", () => {
 
   test("繋がったら、次に切れたときの間隔は1秒に戻る", () => {
     const server = fakeServer();
-    connectSync(handlers(), server.openSocket);
+    connectSync(handlers(), server.openSocket, () => undefined);
     server.latest().drop();
     vi.advanceTimersByTime(1000);
     server.latest().drop();
@@ -156,7 +158,7 @@ describe("切断と繋ぎ直し", () => {
 
   test("25秒ごとに ping を送り、10秒以内に pong が返らなければ切って繋ぎ直す", () => {
     const server = fakeServer();
-    connectSync(handlers(), server.openSocket);
+    connectSync(handlers(), server.openSocket, () => undefined);
     const first = server.latest();
     first.open();
 
@@ -175,7 +177,7 @@ describe("切断と繋ぎ直し", () => {
   test("捨てた接続から遅れて届いたメッセージや切断は無視する", () => {
     const server = fakeServer();
     const on = handlers();
-    connectSync(on, server.openSocket);
+    connectSync(on, server.openSocket, () => undefined);
     const first = server.latest();
     first.open();
     vi.advanceTimersByTime(35_000);
@@ -189,10 +191,77 @@ describe("切断と繋ぎ直し", () => {
   });
 });
 
+describe("ログインが続いているかの確認（Issue #170）", () => {
+  const connect = () => {
+    const server = fakeServer();
+    const confirmSignedIn = vi.fn<() => void>();
+    const connection = connectSync(handlers(), server.openSocket, confirmSignedIn);
+    return { server, confirmSignedIn, connection };
+  };
+
+  test("アカウントの削除で閉じられたら、ログインが続いているかを確かめ、繋ぎ直しも続ける", () => {
+    const { server, confirmSignedIn } = connect();
+    server.latest().open();
+
+    server.latest().drop(ACCOUNT_DELETED_CLOSE_CODE);
+
+    expect(confirmSignedIn).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1000);
+    expect(server.sockets).toHaveLength(2);
+  });
+
+  test("繋がる前に切れたら（ハンドシェイクで断られたら）、繋ぎ直すたびに確かめる", () => {
+    const { server, confirmSignedIn } = connect();
+
+    server.latest().drop();
+    vi.advanceTimersByTime(1000);
+    server.latest().drop();
+
+    expect(confirmSignedIn).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(2000);
+    expect(server.sockets).toHaveLength(3);
+  });
+
+  test("画面に戻ってきて繋ぎ直し、また断られたときも確かめる", () => {
+    const { server, confirmSignedIn, connection } = connect();
+    server.latest().drop();
+
+    connection.check();
+    server.latest().drop();
+
+    expect(confirmSignedIn).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    ["ネットワークが切れた", 1006],
+    ["デプロイで切れた", 1001],
+    ["サーバーがふつうに閉じた", 1000],
+  ])("繋がったあと%s（%i）なら、確かめずに繋ぎ直す", (_, code) => {
+    const { server, confirmSignedIn } = connect();
+    server.latest().open();
+
+    server.latest().drop(code);
+    vi.advanceTimersByTime(1000);
+
+    expect(confirmSignedIn).not.toHaveBeenCalled();
+    expect(server.sockets).toHaveLength(2);
+  });
+
+  test("pong が返らずに切ったときは確かめない", () => {
+    const { server, confirmSignedIn } = connect();
+    server.latest().open();
+
+    vi.advanceTimersByTime(35_000);
+
+    expect(server.latest().closed).toBe(true);
+    expect(confirmSignedIn).not.toHaveBeenCalled();
+  });
+});
+
 describe("画面に戻ってきたときの確認", () => {
   test("繋ぎ直しを待っている間なら、待たずにすぐ繋ぎ直す", () => {
     const server = fakeServer();
-    const connection = connectSync(handlers(), server.openSocket);
+    const connection = connectSync(handlers(), server.openSocket, () => undefined);
     server.latest().drop();
 
     connection.check();
@@ -204,7 +273,7 @@ describe("画面に戻ってきたときの確認", () => {
 
   test("繋がっているなら ping を送って確かめる", () => {
     const server = fakeServer();
-    const connection = connectSync(handlers(), server.openSocket);
+    const connection = connectSync(handlers(), server.openSocket, () => undefined);
     server.latest().open();
 
     connection.check();
@@ -216,7 +285,7 @@ describe("画面に戻ってきたときの確認", () => {
 describe("閉じる", () => {
   test("閉じたら接続を閉じ、もう繋ぎ直さない", () => {
     const server = fakeServer();
-    const connection = connectSync(handlers(), server.openSocket);
+    const connection = connectSync(handlers(), server.openSocket, () => undefined);
     server.latest().open();
 
     connection.close();
@@ -229,7 +298,7 @@ describe("閉じる", () => {
 
   test("繋ぎ直しを待っている間に閉じたら、もう繋ぎ直さない", () => {
     const server = fakeServer();
-    const connection = connectSync(handlers(), server.openSocket);
+    const connection = connectSync(handlers(), server.openSocket, () => undefined);
     server.latest().drop();
 
     connection.close();

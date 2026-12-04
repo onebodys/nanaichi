@@ -7,3 +7,9 @@ import * as v from "valibot";
 export const DeletedAccountJsonSchema = v.object({ deleted: v.literal(true) });
 
 export type DeletedAccount = v.InferOutput<typeof DeletedAccountJsonSchema>;
+
+/**
+ * UserDO がアカウントを削除して同期の WebSocket を閉じるときの閉じるコード（Issue #170）。ふつうの切断
+ * （ネットワークが切れた、デプロイで切れた）と分ける。Web はこれで閉じられたら、ログインが続いているかを確かめる
+ */
+export const ACCOUNT_DELETED_CLOSE_CODE = 4410;

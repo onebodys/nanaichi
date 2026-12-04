@@ -12,6 +12,7 @@ import {
   JournalCalendarJsonSchema,
 } from "../domain/journal-calendar.ts";
 import { SessionSnapshotJsonSchema } from "../domain/session.ts";
+import { SignedInUserJsonSchema } from "../domain/signed-in-user.ts";
 import { StatsReportJsonSchema } from "../domain/stats.ts";
 import { DeletedTagJsonSchema, TagListJsonSchema, TagUsageListJsonSchema } from "../domain/tag.ts";
 import { TaggedEntriesPageJsonSchema } from "../domain/tagged-entries.ts";
@@ -179,7 +180,11 @@ export const createRemoteBackend = ({
     getAdvanceMode: () => request("/api/settings/advance-mode", AdvanceModeJsonSchema),
     changeAdvanceMode: (mode) =>
       request("/api/settings/advance-mode", AdvanceModeJsonSchema, sendJson("PUT", mode)),
-    subscribe: (handlers) => connectSync(handlers, openSocket ?? openBrowserSocket(syncUrl())),
+    subscribe: (handlers) =>
+      connectSync(handlers, openSocket ?? openBrowserSocket(syncUrl()), () => {
+        // 401 なら `request` が `onSignedOut` を呼ぶ。ほかの結果（通じない・200）では繋ぎ直しを続ける
+        void request("/api/me", SignedInUserJsonSchema);
+      }),
   };
 };
 

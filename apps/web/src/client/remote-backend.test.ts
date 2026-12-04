@@ -13,6 +13,7 @@ import { Timeline } from "../domain/timeline.ts";
 import { createImportApi, createRemoteBackend, requestAccountDeletion } from "./remote-backend.ts";
 import { ImportBatch } from "../domain/import.ts";
 import type { OpenSyncSocket } from "./sync-connection.ts";
+import { ACCOUNT_DELETED_CLOSE_CODE } from "../domain/deleted-account.ts";
 import { SyncMessage } from "../domain/sync-message.ts";
 
 const revision = v.parse(Revision.schema, 1);
@@ -555,6 +556,70 @@ describe("同期メッセージの購読", () => {
     expect(onConnected).toHaveBeenCalledTimes(1);
     expect(received).toEqual([message]);
     subscription.close();
+  });
+
+  /** 開いた WebSocket を閉じられるようにし、`/api/me` を `status` で返す */
+  const subscribeAnswering = (status: number) => {
+    let open: () => void = () => undefined;
+    let close: (code: number) => void = () => undefined;
+    const openSocket: OpenSyncSocket = ({ onOpen, onClose }) => {
+      open = onOpen;
+      close = onClose;
+      return { send: () => undefined, close: () => undefined };
+    };
+    const paths: Array<string> = [];
+    const onSignedOut = vi.fn<() => void>();
+    const backend = createRemoteBackend({
+      fetchApi: async (path) => {
+        paths.push(path);
+        return new Response(
+          JSON.stringify(status === 401 ? { error: "UNAUTHENTICATED" } : { user: { id: "u1" } }),
+          { status, headers: { "content-type": "application/json" } },
+        );
+      },
+      openSocket,
+      onSignedOut,
+    });
+    const subscription = backend.subscribe({ onConnected: () => undefined, onMessage: () => {} });
+    return {
+      open: () => open(),
+      close: (code: number) => close(code),
+      paths,
+      onSignedOut,
+      subscription,
+    };
+  };
+
+  test("アカウントの削除で閉じられ、/api/me が 401 なら、ログインが切れたことを知らせる", async () => {
+    const socket = subscribeAnswering(401);
+    socket.open();
+
+    socket.close(ACCOUNT_DELETED_CLOSE_CODE);
+
+    expect(socket.paths).toEqual(["/api/me"]);
+    await vi.waitFor(() => expect(socket.onSignedOut).toHaveBeenCalledTimes(1));
+    socket.subscription.close();
+  });
+
+  test("繋がる前に切れ（ハンドシェイクで断られ）、/api/me が 401 なら、ログインが切れたことを知らせる", async () => {
+    const socket = subscribeAnswering(401);
+
+    socket.close(1006);
+
+    expect(socket.paths).toEqual(["/api/me"]);
+    await vi.waitFor(() => expect(socket.onSignedOut).toHaveBeenCalledTimes(1));
+    socket.subscription.close();
+  });
+
+  test("繋がったあとのふつうの切断では、/api/me を確かめない", () => {
+    const socket = subscribeAnswering(401);
+    socket.open();
+
+    socket.close(1006);
+
+    expect(socket.paths).toEqual([]);
+    expect(socket.onSignedOut).not.toHaveBeenCalled();
+    socket.subscription.close();
   });
 });
 
