@@ -238,6 +238,23 @@ describe("アカウントの削除", () => {
     expect(await storageOf(userId)).toEqual({ tables: ["account_deleted"], alarm: null });
   });
 
+  test("削除を2回送っても、2回目は削除した印を消し直さない", async () => {
+    const browser = await signIn("google", googleMe);
+    const userId = await userIdOf(browser);
+    expect((await deleteAccount(browser)).status).toBe(200);
+    const markOf = () =>
+      runInDurableObject(env.USER_DO.getByName(userId), (_, state) =>
+        state.storage.sql.exec("select rowid, deleted_at from account_deleted").toArray(),
+      );
+    const mark = await markOf();
+    vi.setSystemTime(STARTED_AT + 60_000);
+
+    await env.USER_DO.getByName(userId).deleteAllRecords();
+
+    expect(mark).toHaveLength(1);
+    expect(await markOf()).toEqual(mark);
+  });
+
   test("削除すると、D1 の user・session・account・引き換えていないアプリのログインのコードが残らない", async () => {
     const browser = await signIn("google", googleMe);
     const userId = await userIdOf(browser);

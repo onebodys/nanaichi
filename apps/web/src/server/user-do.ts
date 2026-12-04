@@ -365,6 +365,10 @@ export class UserDO extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) {
       ws.close(1000, "account deleted");
     }
+    // 印を置き終えていれば消し直さない。消し直すと印も消え、置き直す前に止まると、起き直した UserDO が記録を作り直せる
+    if (isAccountDeleted(this.ctx.storage.sql)) {
+      return;
+    }
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     markAccountDeleted(this.ctx.storage.sql, new Date());
