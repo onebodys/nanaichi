@@ -363,14 +363,20 @@ export class UserDO extends DurableObject<Env> {
   async deleteAllRecords(): Promise<void> {
     this.#deleted = true;
     for (const ws of this.ctx.getWebSockets()) {
-      ws.close(1000, "account deleted");
+      // 閉じかけの接続は例外を投げる。その画面はどのみち繋ぎ直して断られるので、削除は止めない
+      try {
+        ws.close(1000, "account deleted");
+      } catch {
+        continue;
+      }
     }
     // 印を置き終えていれば消し直さない。消し直すと印も消え、置き直す前に止まると、起き直した UserDO が記録を作り直せる
     if (isAccountDeleted(this.ctx.storage.sql)) {
       return;
     }
-    await this.ctx.storage.deleteAlarm();
+    // 記録を先に消す。alarm を先に外すと、記録を消す前に止まったとき、閉じていないセッションが alarm なしで残る
     await this.ctx.storage.deleteAll();
+    await this.ctx.storage.deleteAlarm();
     markAccountDeleted(this.ctx.storage.sql, new Date());
   }
 
