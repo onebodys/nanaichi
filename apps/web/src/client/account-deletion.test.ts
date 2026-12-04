@@ -5,12 +5,13 @@ import type { DeletedAccount } from "../domain/deleted-account.ts";
 import { createAccountDeletion } from "./account-deletion.ts";
 
 /** 応答を `respond` で決める削除。送った回数と、移ったページを記録する */
-const deletionWith = () => {
+const deletionWith = (signingOut = false) => {
   const sent: Array<(result: Result.Result<DeletedAccount, BackendError>) => void> = [];
   const navigated: Array<string> = [];
   const store = createAccountDeletion({
     request: () => new Promise((resolve) => sent.push(resolve)),
     navigate: (path) => navigated.push(path),
+    isSigningOut: () => signingOut,
   });
   const respond = (result: Result.Result<DeletedAccount, BackendError>) => {
     for (const resolve of sent) {
@@ -66,6 +67,15 @@ describe("アカウントの削除の様子", () => {
     await started;
 
     expect(navigated).toEqual(["/login"]);
+  });
+
+  test("ログアウトしている間は、消し始めない", async () => {
+    const { store, sent } = deletionWith(true);
+
+    await store.start();
+
+    expect(sent).toEqual([]);
+    expect(store.current()).toEqual({ kind: "Idle" });
   });
 
   test("様子が変わるたびに知らせ、やめたら知らせない", async () => {

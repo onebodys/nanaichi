@@ -16,13 +16,15 @@ export type AccountDeletionDeps = Readonly<{
   request: () => Result.ResultAsync<DeletedAccount, BackendError>;
   /** ページを移る。消せたらホーム（この端末の記録）、ログインが切れていたらログイン画面 */
   navigate: (path: "/" | "/login") => void;
+  /** ログアウトしている（ホームへ移るまで）。そのあいだは消し始めない */
+  isSigningOut: () => boolean;
 }>;
 
 export type AccountDeletionStore = Readonly<{
   current: () => AccountDeletion;
   /** 様子が変わったら `listener` を呼ぶ。やめる関数を返す（React の `useSyncExternalStore` の形） */
   subscribe: (listener: () => void) => () => void;
-  /** 消す。消している間は何もしない（二重に送らない） */
+  /** 消す。消している間とログアウトしている間は何もしない（二重に送らない） */
   start: () => Promise<void>;
 }>;
 
@@ -47,7 +49,7 @@ export const createAccountDeletion = (deps: AccountDeletionDeps): AccountDeletio
       return () => listeners.delete(listener);
     },
     start: async () => {
-      if (state.kind === "Deleting") {
+      if (state.kind === "Deleting" || deps.isSigningOut()) {
         return;
       }
       set({ kind: "Deleting" });

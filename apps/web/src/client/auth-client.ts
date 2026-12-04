@@ -3,6 +3,7 @@ import { createAuthClient } from "better-auth/react";
 import { useSyncExternalStore } from "react";
 import { createAccountDeletion, type AccountDeletion } from "./account-deletion.ts";
 import { requestAccountDeletion } from "./remote-backend.ts";
+import { createSignOut } from "./sign-out.ts";
 
 /**
  * SPA と API は同じ Worker から配信されるので、baseURL はブラウザの origin でよい。
@@ -14,14 +15,19 @@ import { requestAccountDeletion } from "./remote-backend.ts";
  */
 export const authClient = createAuthClient({ plugins: [oauthProviderClient()] });
 
-let signingOut = false;
+/**
+ * ログアウト。ログインしていない状態でも使えるので、ホームに戻り、この端末の記録を開く（ADR 0019）。
+ * アカウントを消している間は、ログアウトしない（ヘッダーのメニューからも、設定画面からも）
+ */
+const session = createSignOut({
+  isDeletingAccount: () => accountDeletion.current().kind === "Deleting",
+  signOut: () => authClient.signOut(),
+  navigate: (path) => {
+    window.location.href = path;
+  },
+});
 
-/** ログアウトする。ログインしていない状態でも使えるので、ホームに戻り、この端末の記録を開く（ADR 0019） */
-export const signOut = async () => {
-  signingOut = true;
-  await authClient.signOut();
-  window.location.href = "/";
-};
+export const signOut = session.start;
 
 /**
  * アカウントの削除（GLOSSARY「アカウントの削除」、ADR 0037）。消せたらログアウトと同じく、ホームに戻り、この端末の記録を開く。
@@ -34,6 +40,7 @@ export const accountDeletion = createAccountDeletion({
   navigate: (path) => {
     window.location.href = path;
   },
+  isSigningOut: session.signingOut,
 });
 
 export const useAccountDeletion = (): AccountDeletion =>
@@ -45,7 +52,7 @@ export const useAccountDeletion = (): AccountDeletion =>
  */
 export const redirectToLogin = () => {
   // アカウントを消している間（消し終えてホームへ移るあいだも）に飛んでいた通信の 401 も同じ
-  if (!signingOut && accountDeletion.current().kind !== "Deleting") {
+  if (!session.signingOut() && accountDeletion.current().kind !== "Deleting") {
     window.location.href = "/login";
   }
 };
