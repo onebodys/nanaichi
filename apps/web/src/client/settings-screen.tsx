@@ -11,9 +11,8 @@ import {
   type AlertTone,
 } from "./alert-settings.ts";
 import { AdvanceMode } from "../domain/advance-mode.ts";
-import type { BackendError } from "../domain/backend.ts";
 import { TagName, type TagDeletion, type TagUsage } from "../domain/tag.ts";
-import { deleteAccount, signOut } from "./auth-client.ts";
+import { accountDeletion, signOut, useAccountDeletion } from "./auth-client.ts";
 import { Button, LinkButton } from "./components/ui/button.tsx";
 import {
   Select,
@@ -54,6 +53,7 @@ import {
 } from "./phase-alert.ts";
 import {
   accountDeletionFailedMessageOf,
+  accountDeletionNoteOf,
   advanceChoiceLabelOf,
   entryCountLabelOf,
   permissionNoteOf,
@@ -577,6 +577,8 @@ const DeviceSessionRow = ({
 /** ログインする前にこの端末で記録した、まだアカウントにないセッション（ADR 0020）。いつでも取り込める */
 const DeviceRecordsRows = () => {
   const { state, start, discard } = useImports();
+  // アカウントを消している間に取り込むと、アカウントへ移してこの端末から消した記録まで消える
+  const deleting = useAccountDeletion().kind === "Deleting";
   switch (state.kind) {
     case "Checking":
       return <Row label="この端末の記録" description="読み込み中…" />;
@@ -603,7 +605,7 @@ const DeviceRecordsRows = () => {
             }
           >
             {sessions.length > 0 && (
-              <Button variant="outline" onClick={start}>
+              <Button variant="outline" disabled={deleting} onClick={start}>
                 {state.last.kind === "Failed" ? "やり直す" : "取り込む"}
               </Button>
             )}
@@ -629,40 +631,30 @@ const DeviceRecordsRows = () => {
 };
 
 /** 確かめのダイアログで「削除する」を押したあと。消せたらページごとホームへ移るので、消し終えた状態はない */
-type AccountDeletion =
-  | Readonly<{ kind: "Idle" }>
-  | Readonly<{ kind: "Deleting" }>
-  | Readonly<{ kind: "Failed"; error: BackendError }>;
-
 /**
  * アカウントの削除（GLOSSARY「アカウントの削除」、ADR 0037）。消えるものを書いた確かめを1回だけ出し、「削除する」ですぐに消す。
  * もう一度のログインや文字の入力は求めない
  */
 const AccountDeletionRow = () => {
-  const [deletion, setDeletion] = useState<AccountDeletion>({ kind: "Idle" });
+  const deletion = useAccountDeletion();
+  // 取り込みの途中で消すと、アカウントへ移してこの端末から消した記録まで消える
+  const importing = useImports().state.kind === "Running";
   const [confirming, setConfirming] = useState(false);
-  // 「削除する」はダイアログを閉じてから消し始める。消している間はトリガーを押せないので、二重に送らない
-  const start = async () => {
+  // 「削除する」はダイアログを閉じてから消し始める。二重に押しても `accountDeletion` は1回しか送らない
+  const start = () => {
     setConfirming(false);
-    setDeletion({ kind: "Deleting" });
-    const result = await deleteAccount();
-    if (Result.isFailure(result)) {
-      setDeletion({ kind: "Failed", error: result.error });
+    if (!importing) {
+      void accountDeletion.start();
     }
   };
   return (
     <>
-      <Row
-        label="アカウントの削除"
-        description={
-          deletion.kind === "Deleting"
-            ? "削除しています…"
-            : "記録と設定をすべて消し、すべての端末でログアウトします。"
-        }
-      >
+      <Row label="アカウントの削除" description={accountDeletionNoteOf(deletion, importing)}>
         <AlertDialog open={confirming} onOpenChange={setConfirming}>
           <AlertDialogTrigger
-            render={<Button variant="destructive" disabled={deletion.kind === "Deleting"} />}
+            render={
+              <Button variant="destructive" disabled={deletion.kind === "Deleting" || importing} />
+            }
           >
             アカウントを削除
           </AlertDialogTrigger>
@@ -676,7 +668,7 @@ const AccountDeletionRow = () => {
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>キャンセル</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={() => void start()}>
+              <AlertDialogAction variant="destructive" onClick={start}>
                 削除する
               </AlertDialogAction>
             </AlertDialogFooter>
@@ -694,6 +686,8 @@ const AccountDeletionRow = () => {
 
 const AccountSection = () => {
   const recordStore = useRecordStore();
+  // 消している間にログアウトしてページを移ると、削除の要求が途中で止まりうる
+  const deleting = useAccountDeletion().kind === "Deleting";
   switch (recordStore.kind) {
     case "Device":
       return (
@@ -712,7 +706,7 @@ const AccountSection = () => {
       return (
         <Section id="settings-account" title="アカウント" perDevice={false}>
           <Row label={recordStore.user.name}>
-            <Button variant="outline" onClick={() => void signOut()}>
+            <Button variant="outline" disabled={deleting} onClick={() => void signOut()}>
               ログアウト
             </Button>
           </Row>

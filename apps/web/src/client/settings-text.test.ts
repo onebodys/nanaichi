@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { TagName } from "../domain/tag.ts";
 import {
   accountDeletionFailedMessageOf,
+  accountDeletionNoteOf,
   backgroundTimerLabelOf,
   permissionNoteOf,
   tagDeletionActionOf,
@@ -111,6 +112,27 @@ describe("アカウントの削除に失敗したときの文言", () => {
     );
     expect(accountDeletionFailedMessageOf({ kind: "Broken" })).toBe(
       "アカウントを削除できませんでした。もう一度お試しください。",
+    );
+  });
+});
+
+describe("アカウントの削除の行の補足", () => {
+  test("消している間は、削除していると書く", () => {
+    expect(accountDeletionNoteOf({ kind: "Deleting" }, false)).toBe("削除しています…");
+  });
+
+  test("取り込んでいる間は、削除できないと書く（失敗したあとも）", () => {
+    expect(accountDeletionNoteOf({ kind: "Idle" }, true)).toBe(
+      "この端末の記録を取り込んでいる間は削除できません。",
+    );
+    expect(accountDeletionNoteOf({ kind: "Failed", error: { kind: "Broken" } }, true)).toBe(
+      "この端末の記録を取り込んでいる間は削除できません。",
+    );
+  });
+
+  test("ふだんは、消えるものを書く", () => {
+    expect(accountDeletionNoteOf({ kind: "Idle" }, false)).toBe(
+      "記録と設定をすべて消し、すべての端末でログアウトします。",
     );
   });
 });
