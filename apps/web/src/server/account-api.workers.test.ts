@@ -23,6 +23,7 @@ import {
   signInNatively,
   startNativeSignIn,
 } from "./native-auth-test-flow.ts";
+import { UserDO } from "./user-do.ts";
 import { prepareDatabase, requestWith, resetStorage, signInAs } from "./workers-test-harness.ts";
 
 /**
@@ -122,27 +123,29 @@ const recordEverything = async (browser: Browser): Promise<void> => {
   expect(responses.map((res) => res.status)).toEqual([200, 200, 200, 200, 200]);
 };
 
-/** UserDO に残っている記録の行の数。消したあとにテーブルが作り直されていても、いなくても数えられる */
-const recordsLeftIn = (userId: string) =>
-  runInDurableObject(env.USER_DO.getByName(userId), async (_, state) => {
-    const tables = state.storage.sql
+/**
+ * UserDO の要求が記録を書いたか、断られたか。`expect(...).rejects` で待つと、RPC の Promise の失敗が
+ * 捕まえていないものとして報告されるので、`then` の2つ目で受ける
+ */
+const outcomeOf = (call: PromiseLike<unknown>): PromiseLike<"Written" | "Rejected"> =>
+  call.then(
+    () => "Written" as const,
+    () => "Rejected" as const,
+  );
+
+/** UserDO に残っているテーブル（記録の行と削除した印）と自動終了の alarm */
+const storageOf = (userId: string) =>
+  runInDurableObject(env.USER_DO.getByName(userId), async (_, state) => ({
+    tables: state.storage.sql
       .exec<{ name: string }>(
         `select name from sqlite_master where type = 'table'
            and name not like '\\_cf\\_%' escape '\\' and name not like 'sqlite\\_%' escape '\\'
-           and name != 'schema_migrations'`,
+           order by name`,
       )
-      .toArray();
-    return {
-      tables: tables.length,
-      rows: tables.reduce(
-        (sum, { name }) =>
-          sum +
-          state.storage.sql.exec<{ n: number }>(`select count(*) as n from "${name}"`).one().n,
-        0,
-      ),
-      alarm: await state.storage.getAlarm(),
-    };
-  });
+      .toArray()
+      .map(({ name }) => name),
+    alarm: await state.storage.getAlarm(),
+  }));
 
 const countIn = async (sql: string, ...params: ReadonlyArray<string>): Promise<number> =>
   (await env.DB.prepare(sql)
@@ -201,8 +204,8 @@ describe("アカウントの削除", () => {
     const userId = await userIdOf(browser);
     await recordEverything(browser);
     const sync = await openSyncOnAnotherDevice();
-    const before = await recordsLeftIn(userId);
-    expect(before.rows).toBeGreaterThan(0);
+    const before = await storageOf(userId);
+    expect(before.tables).toContain("sessions");
     expect(before.alarm).not.toBeNull();
 
     const res = await deleteAccount(browser);
@@ -210,7 +213,29 @@ describe("アカウントの削除", () => {
     expect(res.status).toBe(200);
     expect(v.parse(DeletedAccountJsonSchema, await res.json())).toEqual({ deleted: true });
     expect(await sync.closed).toBe(1000);
-    expect(await recordsLeftIn(userId)).toEqual({ tables: 0, rows: 0, alarm: null });
+    expect(await storageOf(userId)).toEqual({ tables: ["account_deleted"], alarm: null });
+  });
+
+  test("削除し始める前に認証を通った要求があとから届いても、休止から起き直しても、消したアカウントの記録を作り直さない", async () => {
+    const browser = await signIn("google", googleMe);
+    const userId = await userIdOf(browser);
+    await recordEverything(browser);
+    expect((await deleteAccount(browser)).status).toBe(200);
+    const stale = env.USER_DO.getByName(userId);
+
+    expect(await outcomeOf(stale.startSession({ id: crypto.randomUUID() }))).toBe("Rejected");
+    const upgrade = await stale.fetch("http://do/ws", { headers: { upgrade: "websocket" } });
+    expect(upgrade.status).toBe(410);
+    const restarted = await runInDurableObject(stale, async (_, state) => {
+      const instance = new UserDO(state, env);
+      return {
+        write: await outcomeOf(instance.startSession({ id: crypto.randomUUID() })),
+        ws: (await instance.fetch()).status,
+      };
+    });
+
+    expect(restarted).toEqual({ write: "Rejected", ws: 410 });
+    expect(await storageOf(userId)).toEqual({ tables: ["account_deleted"], alarm: null });
   });
 
   test("削除すると、D1 の user・session・account・引き換えていないアプリのログインのコードが残らない", async () => {
