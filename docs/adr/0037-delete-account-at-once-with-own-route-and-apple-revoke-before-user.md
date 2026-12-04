@@ -22,7 +22,7 @@ App Store の審査の決まりは2つある。アカウントを作れるアプ
 途中で失敗しても、もう一度押せば消し切れるようにする。ログインを支える D1 の `user` を最後に消せば、それより前で失敗しても、まだログインしたまま同じ要求を送り直せる。
 
 1. D1 の `account` から、Apple のトークン（refresh token、無ければ access token）を読む。
-2. UserDO の記録をすべて消す（`deleteAllRecords`）。開いている同期の WebSocket を閉じ、自動終了の alarm を外し、`storage.deleteAll()` で SQLite ごと消す。消したあとはテーブルを作り直さない。消し終えるまでのあいだに届いた要求は、消したユーザーの記録を書き戻さずに失敗する。
+2. UserDO の記録をすべて消す（`deleteAllRecords`）。開いている同期の WebSocket を閉じ、自動終了の alarm を外し、`storage.deleteAll()` で SQLite ごと消してから、削除した印（`account_deleted` のテーブル）を置く。印がある UserDO は、休止から起き直してもテーブルを作り直さず、記録の読み書きを例外で断り（500）、同期の WebSocket も受けない（410）。D1 の `user` を消し終える前に認証を通った要求が、あとから届いて記録を書き戻したり、閉じたあとに同期の接続を開いたりしないようにするため。印はテーブル1つと時刻1つで、記録は含まない。
 3. Apple のトークンを失効させる（下の節）。
 4. D1 の `user` の行を消す。`session`・`account`・MCP の OAuth の行（`oauthConsent`・`oauthRefreshToken` など）は外部キーの連鎖で、`nativeAuthCode` は `session` からの連鎖で一緒に消える。
 
@@ -44,7 +44,8 @@ App Store の審査の決まりは2つある。アカウントを作れるアプ
 ## Consequences
 
 - 確かめが1回なので、ログインしたままの端末を他人に触られると、その人に消されうる。もう一度のログインを求めないと決めたことの裏返しで、取り消しもできない。
-- 消す途中で失敗すると、記録だけ消えてアカウントとログインが残ることがある。画面は失敗を出すので、もう一度押せば消し切れる。
+- 消す途中で失敗すると、記録だけ消えてアカウントとログインが残ることがある。その間は UserDO が削除した印を持つので、記録の読み書きは 500 で断られる。画面は失敗を出すので、もう一度押せば消し切れる。
+- 失効させる Apple のトークンは、UserDO を消す前に D1 から読む。その後、D1 の `user` を消すまでの短い間に、同じ人が別の端末で Apple のログインを終えて Apple のアカウントをつなぐと、そのトークンは失効させずに消える。失効は失敗しても進めると決めた（試みる）ので、この競合は閉じない。閉じるには、消している間の Apple のつなぎを断る仕組みが Better Auth のフックに要る。
 - D1 は外部キーの連鎖で消すので、Better Auth を上げて表や外部キーの形が変わると、消し残しが出うる。結合テスト（`account-api.workers.test.ts`、`mcp-api.workers.test.ts`）が、`user`・`session`・`account`・`nativeAuthCode`・MCP の行が残らないことを確かめる。
 - 本物の Apple の失効は、手元では試せない。テストは、Apple の失効の先を偽物（`fake-sign-in-providers.ts`）にして、client secret の署名と `iss`・`sub`・`aud`・`kid`、送るトークンとその種類を確かめる。本物は、オーナーが本番で確かめる。
 - iPhone の画面は XCUITest を足さず、オーナーが TestFlight で確かめる。
