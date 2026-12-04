@@ -2,6 +2,8 @@ import { describe, expect, test } from "vite-plus/test";
 import * as v from "valibot";
 import { TagName } from "../domain/tag.ts";
 import {
+  accountDeletionFailedMessageOf,
+  accountDeletionNoteOf,
   backgroundTimerLabelOf,
   permissionNoteOf,
   tagDeletionActionOf,
@@ -93,6 +95,44 @@ describe("タグの削除", () => {
     expect(tagDeletionActionOf({ kind: "Detach" })).toBe("外して削除");
     expect(tagDeletionActionOf({ kind: "Reassign", to: v.parse(TagName.schema, "本") })).toBe(
       "#本 に付け替えて削除",
+    );
+  });
+});
+
+describe("アカウントの削除に失敗したときの文言", () => {
+  test("通信できなかったときは、つながってからやり直すよう促す", () => {
+    expect(accountDeletionFailedMessageOf({ kind: "Unreachable" })).toBe(
+      "通信できなかったので、アカウントを削除できませんでした。つながってから、もう一度お試しください。",
+    );
+  });
+
+  test("断られたときと応答が読めないときは、やり直すよう促す", () => {
+    expect(accountDeletionFailedMessageOf({ kind: "Rejected", code: "RATE_LIMITED" })).toBe(
+      "アカウントを削除できませんでした。もう一度お試しください。",
+    );
+    expect(accountDeletionFailedMessageOf({ kind: "Broken" })).toBe(
+      "アカウントを削除できませんでした。もう一度お試しください。",
+    );
+  });
+});
+
+describe("アカウントの削除の行の補足", () => {
+  test("消している間は、削除していると書く", () => {
+    expect(accountDeletionNoteOf({ kind: "Deleting" }, false)).toBe("削除しています…");
+  });
+
+  test("取り込んでいる間は、削除できないと書く（失敗したあとも）", () => {
+    expect(accountDeletionNoteOf({ kind: "Idle" }, true)).toBe(
+      "この端末の記録を取り込んでいる間は削除できません。",
+    );
+    expect(accountDeletionNoteOf({ kind: "Failed", error: { kind: "Broken" } }, true)).toBe(
+      "この端末の記録を取り込んでいる間は削除できません。",
+    );
+  });
+
+  test("ふだんは、消えるものを書く", () => {
+    expect(accountDeletionNoteOf({ kind: "Idle" }, false)).toBe(
+      "記録と設定をすべて消し、すべての端末でログアウトします。",
     );
   });
 });

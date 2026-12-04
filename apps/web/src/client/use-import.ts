@@ -12,7 +12,7 @@ import type { BackendError } from "../domain/backend.ts";
 import type { SessionId } from "../domain/session.ts";
 import { TAG_KINDS_MAX } from "../domain/tag.ts";
 import type { DeviceImport, ImportableRecords } from "../device/index.ts";
-import { redirectToLogin } from "./auth-client.ts";
+import { accountDeletion, redirectToLogin } from "./auth-client.ts";
 import { useBackend } from "./backend.ts";
 import {
   runImport,
@@ -80,10 +80,16 @@ const useImportState = (): Imports => {
   };
 
   const start = () => {
-    if (running.current) {
+    // アカウントを消している間に取り込むと、アカウントへ移してこの端末から消した記録まで消える
+    if (running.current || accountDeletion.current().kind === "Deleting") {
       return;
     }
     running.current = true;
+    // 取り込んでいる間はアカウントを削除させないので、この端末の記録を読み終える前から取り込んでいる様子にする
+    setState({
+      kind: "Running",
+      progress: { done: 0, total: state.kind === "Idle" ? state.records.sessions.length : 0 },
+    });
     void (async () => {
       const result = await runImport({
         device: await deviceImport(),

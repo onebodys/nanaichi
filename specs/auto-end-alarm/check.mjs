@@ -37,6 +37,8 @@ const BOUNDS = {
   MaxRequests: 3,
   MaxFailures: 2,
   AlarmRetries: 6,
+  MaxDeletions: 2,
+  MaxRestarts: 1,
   Bug: '"None"',
 };
 
@@ -44,7 +46,12 @@ const BOUNDS = {
 const DEEP_BOUNDS = { RequestUntil: 5, MaxDue: 8, MaxRequests: 5, MaxFailures: 6 };
 const DEEP = process.argv.includes("--deep");
 
-const INVARIANTS = ["NotClosedBeforeDue", "ScheduledInFuture", "OpenSessionIsWatched"];
+const INVARIANTS = [
+  "NotClosedBeforeDue",
+  "ScheduledInFuture",
+  "OpenSessionIsWatched",
+  "DeletedStaysEmpty",
+];
 const PROPERTIES = ["EventuallyClosed"];
 
 /** 壊したモデルと、それで落ちるべき性質。.agents/skills/auto-end-alarm の表と合わせる */
@@ -78,6 +85,21 @@ const BROKEN = [
     name: "alarm() が Cloudflare の再試行の回数（6）を超えて続けて失敗する",
     bounds: { MaxFailures: 7 },
     fails: "EventuallyClosed",
+  },
+  {
+    name: "起き直した UserDO が削除した印を見ずにテーブルを作り直す",
+    bounds: { Bug: '"IgnoreMarkOnRestart"' },
+    fails: "DeletedStaysEmpty",
+  },
+  {
+    name: "続けての削除が、削除した印があっても消し直す",
+    bounds: { Bug: '"RewipeMarker"' },
+    fails: "DeletedStaysEmpty",
+  },
+  {
+    name: "削除で、記録を消す前に alarm を外す",
+    bounds: { Bug: '"AlarmBeforeWipe"' },
+    fails: "OpenSessionIsWatched",
   },
 ];
 

@@ -15,11 +15,13 @@ private final class Harness: Sendable {
     /// 受け取り始めたストリーム。ストリームを手放すと受け取るのをやめて接続を閉じるので、テストのあいだ持っておく
     private let streams = Mutex<[AsyncStream<SyncEvent>]>([])
 
+    let signedOut = Counter()
+
     init(scheduler: ManualScheduler = ManualScheduler()) {
         self.scheduler = scheduler
         backend = AccountBackend(
             token: token, server: server, session: StubServer(.unreachable).session, openSocket: sockets.open,
-            scheduler: scheduler, onSignedOut: {})
+            scheduler: scheduler, onSignedOut: signedOut.increment)
     }
 
     func subscribe() async -> AsyncStream<SyncEvent>.AsyncIterator {
@@ -219,6 +221,34 @@ struct SyncConnectionTests {
         await socket.emit(.closed)
         await harness.scheduler.advance(by: 60_000)
         #expect(harness.sockets.all.count == 1)
+    }
+
+    @Test("繋ぐときにログインが切れていると断られたら（アカウントを削除したなど）、ログアウトを知らせて繋ぎ直さない")
+    func unauthenticated() async {
+        let harness = Harness()
+        var events = await harness.subscribe()
+        let socket = harness.sockets.last
+
+        await socket.emit(.unauthenticated)
+
+        #expect(socket.closed)
+        #expect(harness.signedOut.value == 1)
+        #expect(await events.next() == nil)
+        await harness.scheduler.advance(by: 60_000)
+        #expect(harness.sockets.all.count == 1)
+    }
+
+    @Test("繋いでいたのが切れただけなら、ログアウトは知らせずに繋ぎ直す")
+    func closedIsNotSignedOut() async {
+        let harness = Harness()
+        _ = await harness.subscribe()
+        await harness.sockets.last.emit(.opened)
+
+        await harness.sockets.last.emit(.closed)
+        await harness.scheduler.advance(by: 1000)
+
+        #expect(harness.signedOut.value == 0)
+        #expect(harness.sockets.all.count == 2)
     }
 
     @Test("切れた接続も閉じる手続きを通す（開く前に切れても、開いたあとに切れても）")

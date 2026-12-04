@@ -38,7 +38,8 @@ Elapse ==
     /\ i < Len(Trace)
     /\ now < Event.now
     /\ now' = Event.now
-    /\ UNCHANGED <<session, alarm, handler, unapplied, requests, failures, lastRun, i, autoEnded>>
+    /\ UNCHANGED <<session, alarm, handler, unapplied, requests, failures, lastRun, deletionVars,
+                   i, autoEnded>>
 
 \* runDurableObjectAlarm が alarm() を呼ぶ前に、alarm が鳴る
 FireBeforeAlarm ==

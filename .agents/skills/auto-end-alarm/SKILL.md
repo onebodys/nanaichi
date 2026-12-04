@@ -16,6 +16,7 @@ alarm の発火・失敗と再試行・要求との競合がどの順に挟ま�
 | 自動で閉じるのは、自動終了の時刻を過ぎてから（`NotClosedBeforeDue`） | 使っている最中のセッションが勝手に終わる |
 | alarm を張るなら、いまより後の時刻に張る（`ScheduledInFuture`） | すぐ鳴って同じ過去の時刻に張り直し、alarm が鳴り続ける |
 | 閉じていないセッションには、張った alarm か、走る前の `alarm()` がある（`OpenSessionIsWatched`） | `EventuallyClosed` が破れる手前の状態。反例が短く読める |
+| アカウントを削除し終えたら、UserDO が起き直しても記録を作り直さない（`DeletedStaysEmpty`、ADR 0037） | 削除の前に認証を通って遅れて届いた要求が、もう誰もログインして消せないユーザーの記録を作り、残り続ける |
 
 モデルは `specs/auto-end-alarm/AutoEndAlarm.tla`。各アクションの上のコメントに、写しているコードを書いてある。
 
@@ -27,10 +28,13 @@ alarm の発火・失敗と再試行・要求との競合がどの順に挟ま�
 | `Request` | `#run` を通るすべての RPC（画面・MCP・ジャーナルからの完了） |
 | `Fire`、`AlarmSucceeds` | Cloudflare が alarm を鳴らし、`alarm()` が `#run(() => undefined)` を走らせる |
 | `AlarmFails` | `alarm()` が例外で終わり、Cloudflare が再試行する |
+| `StartDeletion`、`DeletionStep` | `user-do.ts` の `deleteAllRecords`（`#deleted` を立て、削除した印がなければ `deleteAll` → `deleteAlarm` → 印を置く、を1手順ずつ） |
+| `Restart` | UserDO のコンストラクタ（削除した印を読み、なければ `migrate`）。休止・退去から起き直すとき |
 
 ## 範囲と前提
 
-- **時間**: 整数の刻み。要求は時刻 3 まで、最大 3 回。記入・操作のあとの自動終了の時刻は、その時刻より後の 5 までのどれでもよい（実際は 2 ラウンド後だが、どの値でも成り立つことを確かめる）。`--deep` は要求 5 回・時刻 5 まで・自動終了の時刻 8 まで・失敗 6 回まで（約 9 万状態、十数秒）。
+- **時間**: 整数の刻み。要求は時刻 3 まで、最大 3 回。記入・操作のあとの自動終了の時刻は、その時刻より後の 5 までのどれでもよい（実際は 2 ラウンド後だが、どの値でも成り立つことを確かめる）。アカウントの削除は 2 回まで（同時や続けての削除）、UserDO が起き直すのは 1 回まで。`--deep` は要求 5 回・時刻 5 まで・自動終了の時刻 8 まで・失敗 6 回まで（約 166 万状態、1 分ほど）。
+- **アカウントの削除**: `deleteAllRecords` の storage の操作（`deleteAll`・`deleteAlarm`）のあいだは、入力のゲートで要求も `alarm()` も届かない（`DeletionIdle`）。ただし手順のあいだで UserDO が止まって起き直すことはあるので、`deleteAll`・`deleteAlarm`・印を置く、を1つずつのアクションにしている。走り始めた削除は、止まらなければ最後まで進む（`DeletionStep` の公平性）。削除を始めた UserDO では、要求は `#run` がトランザクションの前に例外で断り、`alarm()` は何もしない。
 - **ドメイン**: `Session.stateAt` は「自動終了の時刻になったら Ended」とだけ写す。これがコードで成り立つことは `session-history` スキルの網羅検査が確かめている。フェーズや操作の種類はモデルにない。
 - **`#run` は割り込まれない**: `transactionSync` のあと、`#applySchedule` の `setAlarm` / `deleteAlarm` の呼び出しまで await がない。JS は1本で動くので、そのあいだにほかの要求も `alarm()` も入らない。だから1つのアクションにしている。間に await を入れると `EventuallyClosed` が破れる（下の表の「トランザクションと setAlarm の間に await を挟む」）。
 - **Cloudflare の alarm の振る舞い（仮定）**:
@@ -106,6 +110,9 @@ TLC の出力を `/statechart` スキルで読む。不変条件の違反はい�
 | `autoEndIfInactiveUntil` の `>=` を `>` にする（`OffByOne`） | `ScheduledInFuture` |
 | `alarm()` が状態を見ずに閉じる（`CloseOnAlarm`） | `NotClosedBeforeDue` |
 | `alarm()` が 7 回続けて失敗する（`MaxFailures = 7`） | `EventuallyClosed` |
+| 起き直した UserDO が削除した印を見ずにテーブルを作り直す（`IgnoreMarkOnRestart`） | `DeletedStaysEmpty` |
+| 続けての削除が、削除した印があっても消し直す（`RewipeMarker`） | `DeletedStaysEmpty` |
+| 削除で、記録を消す前に alarm を外す（`AlarmBeforeWipe`） | `OpenSessionIsWatched` |
 
 トレースの照合も、偽のトレース（終了の操作のあとも alarm が残る）を受け入れないことを毎回確かめる。
 
@@ -116,11 +123,11 @@ TLC の出力を `/statechart` スキルで読む。不変条件の違反はい�
 
 ## 対象のコードと同期したコミット
 
-モデルが対象のコードを正しく写していることを、最後に確かめたコミット: **88bff2c**
+モデルが対象のコードを正しく写していることを、最後に確かめたコミット: **3d0fbfe**
 
 対象:
 
-- `apps/web/src/server/user-do.ts`: `#run`・`#execute`・`alarm`・`#applySchedule`、`#run` を通らずにセッションを読み書きする入口がないこと
+- `apps/web/src/server/user-do.ts`: `#run`・`#execute`・`alarm`・`#applySchedule`・`deleteAllRecords`・コンストラクタ、`#run` を通らずにセッションを読み書きする入口がないこと
 - `apps/web/src/workflows/auto-end-session.ts`: `loadOpenSession`・`settleAutoEnd`
 - 記録するか断るかの写し元: `apps/web/src/workflows/start-session.ts`・`operate-session.ts`・`write-journal-entry.ts`・`change-advance-mode.ts`
 - トレースの記録: `apps/web/src/server/auto-end-trace.workers.test.ts`
@@ -128,7 +135,7 @@ TLC の出力を `/statechart` スキルで読む。不変条件の違反はい�
 対象が変わったか見るには次を走らせる。
 
 ```sh
-git log --oneline 88bff2c..HEAD -- apps/web/src/server/user-do.ts apps/web/src/workflows/auto-end-session.ts apps/web/src/workflows/start-session.ts apps/web/src/workflows/operate-session.ts apps/web/src/workflows/write-journal-entry.ts apps/web/src/workflows/change-advance-mode.ts apps/web/src/server/auto-end-trace.workers.test.ts
+git log --oneline 3d0fbfe..HEAD -- apps/web/src/server/user-do.ts apps/web/src/workflows/auto-end-session.ts apps/web/src/workflows/start-session.ts apps/web/src/workflows/operate-session.ts apps/web/src/workflows/write-journal-entry.ts apps/web/src/workflows/change-advance-mode.ts apps/web/src/server/auto-end-trace.workers.test.ts
 ```
 
 何か出たら、変更を読んで次を確かめる。`#run` に await が入っていないか、`#run` を通らない入口が増えていないか、`settleAutoEnd` が返す予定と `#applySchedule` の扱いが `ScheduleOf`・`AlarmAfter` と合っているか、ワークフローが記録するか断るかが `Apply` と合っているか。

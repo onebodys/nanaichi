@@ -85,7 +85,7 @@ extension ThisDevice {
                             ImportReceipt(
                                 outcomes: batch.sessions.map { SessionImportOutcome(sessionId: $0.id, kind: .imported) }))
                     },
-                    signOut: {}, forget: {})
+                    signOut: {}, forget: {}, deleteAccount: { .success(()) })
             }
             return AccountGateway(restore: { _ in .signedIn(signedIn()) }, signIn: { _, _ in .signedIn(signedIn()) })
         }

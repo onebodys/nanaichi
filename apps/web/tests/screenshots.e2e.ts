@@ -165,6 +165,16 @@ describe("主な画面のスクリーンショット", { serial: true, session: 
       await screen.getByRole("button", { name: "設定" }).tap();
       await expect(screen.getByRole("heading", { name: "設定", level: 1 })).toBeVisible();
       await shoot("02-設定");
+      // アカウントの削除は確かめだけを写し、消さずに閉じる
+      await screen.getByRole("button", { name: "アカウントを削除" }).tap();
+      await expect(
+        screen.getByRole("heading", { name: "アカウントを削除しますか？" }),
+      ).toBeVisible();
+      await shoot("02a-アカウントの削除の確かめ");
+      await screen.getByRole("button", { name: "キャンセル" }).tap();
+      await expect(
+        screen.getByRole("heading", { name: "アカウントを削除しますか？" }),
+      ).toBeHidden();
       await screen.getByRole("button", { name: "タイマーに戻る" }).tap();
 
       await screen.getByRole("button", { name: "スタッツ" }).tap();

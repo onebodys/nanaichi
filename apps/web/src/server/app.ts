@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { accountRoutes } from "./account-routes.ts";
 import { authFor } from "./auth-context.ts";
 import { canonicalRedirectFor } from "./base-url.ts";
 import { type AppEnv, sessionOf } from "./hono-context.ts";
@@ -49,6 +50,7 @@ authenticated.get("/me", (c) => {
   const { user } = sessionOf(c);
   return c.json({ user: { id: user.id, name: user.name, email: user.email, image: user.image } });
 });
+authenticated.route("/", accountRoutes);
 authenticated.route("/", sessionRoutes);
 authenticated.route("/", journalRoutes);
 authenticated.route("/", taskRoutes);

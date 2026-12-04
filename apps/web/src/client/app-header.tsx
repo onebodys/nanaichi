@@ -1,5 +1,5 @@
 import { ChartColumnIcon, SettingsIcon } from "lucide-react";
-import { signOut } from "./auth-client.ts";
+import { signOut, useAccountDeletion } from "./auth-client.ts";
 import { Button, LinkButton } from "./components/ui/button.tsx";
 import {
   DropdownMenu,
@@ -16,6 +16,8 @@ import { useRecordStore } from "./record-store.ts";
 
 /** アカウントのメニュー。名前の頭文字のボタンから開き、ログアウトできる */
 const AccountMenu = ({ name }: Readonly<{ name: string }>) => {
+  // アカウントを消している間にログアウトしてページを移ると、削除の要求が途中で止まりうる（ADR 0037）
+  const deleting = useAccountDeletion().kind === "Deleting";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -29,7 +31,9 @@ const AccountMenu = ({ name }: Readonly<{ name: string }>) => {
           <DropdownMenuLabel>{name} としてログインしています</DropdownMenuLabel>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void signOut()}>ログアウト</DropdownMenuItem>
+        <DropdownMenuItem disabled={deleting} onClick={() => void signOut()}>
+          ログアウト
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

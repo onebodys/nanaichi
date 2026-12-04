@@ -88,6 +88,21 @@ import { migrate } from "./user-do-schema.ts";
 const newSessionId = (): SessionId => v.parse(SessionId.schema, crypto.randomUUID());
 
 /**
+ * アカウントを削除した印（ADR 0037）。記録を消したあとに置き、休止から起き直しても記録のテーブルを作り直さない。
+ * 消し終える前に認証を通った要求が、あとから届いて記録を書き戻したり、同期の接続を開いたりしないようにする
+ */
+const DELETED_MARK = "account_deleted";
+
+const isAccountDeleted = (sql: SqlStorage): boolean =>
+  sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", DELETED_MARK).toArray()
+    .length > 0;
+
+const markAccountDeleted = (sql: SqlStorage, now: Date): void => {
+  sql.exec(`CREATE TABLE IF NOT EXISTS ${DELETED_MARK} (deleted_at INTEGER NOT NULL)`);
+  sql.exec(`INSERT INTO ${DELETED_MARK} (deleted_at) VALUES (?)`, now.getTime());
+};
+
+/**
  * ユーザーごとの Durable Object（ADR 0002）。セッション・操作イベント・ジャーナル記入を持つ。
  *
  * Imperative Shell として、時刻と ID を作り、ワークフローに SQLite の読み書きを渡し、
@@ -104,11 +119,16 @@ export class UserDO extends DurableObject<Env> {
   readonly #stats: ReturnType<typeof statsSqlite>;
   readonly #tasks: TaskSqlite;
   #judge: JudgeCompletedTasks;
+  /** アカウントを削除した。記録を読み書きせず、同期の接続も受けない */
+  #deleted: boolean;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // SQLite の API は同期なので、最初のリクエストより前に必ず終わる
-    migrate(ctx.storage.sql, new Date());
+    this.#deleted = isAccountDeleted(ctx.storage.sql);
+    // SQLite の API は同期なので、最初のリクエストより前に必ず終わる。削除したアカウントのテーブルは作り直さない
+    if (!this.#deleted) {
+      migrate(ctx.storage.sql, new Date());
+    }
     this.#sessions = sessionSqlite(ctx.storage.sql);
     this.#journal = journalSqlite(ctx.storage.sql);
     this.#stats = statsSqlite(ctx.storage.sql);
@@ -122,6 +142,9 @@ export class UserDO extends DurableObject<Env> {
    * 画面からのメッセージ（`ping` 以外）は使わないので、`webSocketMessage` は定義しない。
    */
   override async fetch(): Promise<Response> {
+    if (this.#deleted) {
+      return new Response(null, { status: 410 });
+    }
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     return new Response(null, { status: 101, webSocket: client });
@@ -332,12 +355,41 @@ export class UserDO extends DurableObject<Env> {
   }
 
   /**
+   * `DELETE /api/account`（アカウントの削除、ADR 0037）。開いている同期の接続を閉じ、記録（セッション・操作イベント・
+   * ジャーナル記入・タスク・設定）をすべて消し、自動終了の alarm を外して、削除した印を置く。何度呼んでも同じ結果になる。
+   *
+   * 印があれば、起き直してもテーブルを作り直さない。消し始めたあとに届いた要求は、記録を書き戻さずに失敗する
+   */
+  async deleteAllRecords(): Promise<void> {
+    this.#deleted = true;
+    for (const ws of this.ctx.getWebSockets()) {
+      // 閉じかけの接続は例外を投げる。その画面はどのみち繋ぎ直して断られるので、削除は止めない
+      try {
+        ws.close(1000, "account deleted");
+      } catch {
+        continue;
+      }
+    }
+    // 印を置き終えていれば消し直さない。消し直すと印も消え、置き直す前に止まると、起き直した UserDO が記録を作り直せる
+    if (isAccountDeleted(this.ctx.storage.sql)) {
+      return;
+    }
+    // 記録を先に消す。alarm を先に外すと、記録を消す前に止まったとき、閉じていないセッションが alarm なしで残る
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.deleteAlarm();
+    markAccountDeleted(this.ctx.storage.sql, new Date());
+  }
+
+  /**
    * 自動終了の時刻に鳴る。自動終了を記録し、まだなら張り直す（`#run` が行う）。
    *
    * 同期メッセージは送らない。自動終了はどの画面も時刻から計算しているので知らせることがなく、
    * 送ると「自動終了しました」の表示が「セッションなし」に置き換わってしまう（ADR 0012）。
    */
   override async alarm(): Promise<void> {
+    if (this.#deleted) {
+      return;
+    }
     await this.#run(() => undefined);
   }
 
@@ -347,6 +399,10 @@ export class UserDO extends DurableObject<Env> {
    * 途中で例外が出れば書き込みはすべて取り消される。
    */
   async #run<T>(workflow: (now: Date) => T): Promise<T> {
+    if (this.#deleted) {
+      // 消し終える前に認証を通った要求だけがここに来る。消したユーザーの記録は作らない（ADR 0037）
+      throw new Error("削除したアカウントの記録は読み書きしない");
+    }
     // Workers の時刻は要求の間は進まないので、続けて届いた要求が同じミリ秒になりうる。記録済みの時刻より後にする（Issue #37）
     const now = recordTimeAfter(new Date(), latestRecordedAtOf(this.ctx.storage.sql));
     const { result, schedule } = this.ctx.storage.transactionSync(() => ({

@@ -1,15 +1,17 @@
 import { decodeProtectedHeader, exportPKCS8, generateKeyPair, jwtVerify, UnsecuredJWT } from "jose";
 import { vi } from "vite-plus/test";
 import { APPLE_CLIENT_SECRET_AUDIENCE } from "./apple-client-secret.ts";
+import { APPLE_REVOKE_ENDPOINT } from "./apple-token-revocation.ts";
 import { APPLE_SIGN_IN_ORIGIN } from "./auth.ts";
 
 /**
  * Google と Apple のログイン（ADR 0036）を、本物につながずにテストで歩くための偽物。
  *
  * ログインの画面で人がアカウントを選ぶところと、トークンのエンドポイント（Better Auth がサーバーから
- * コードを引き換える先）だけを差し替える。Better Auth の state の確かめ、Apple のフォームの POST を GET に
- * 直すリダイレクト、ユーザーを作る・つなぐところ、許可リストは本物のまま通る。
- * トークンのエンドポイントは Better Auth が `globalThis.fetch` で呼ぶので、そこだけを横取りする
+ * コードを引き換える先）と、Apple のトークンの失効の先（アカウントの削除、ADR 0037）だけを差し替える。
+ * Better Auth の state の確かめ、Apple のフォームの POST を GET に直すリダイレクト、ユーザーを作る・つなぐところ、
+ * 許可リストは本物のまま通る。
+ * トークンのエンドポイントと失効の先はサーバーが `globalThis.fetch` で呼ぶので、そこだけを横取りする
  * （miniflare の D1 は undici で通信するので影響しない）。
  */
 
@@ -36,6 +38,12 @@ export type Identity = Readonly<{
   appleName?: Readonly<{ firstName?: string; lastName?: string }>;
 }>;
 
+/** Apple が受け付けた失効。`token` は Apple が出したトークンそのもの */
+type AppleRevocation = Readonly<{ token: string; tokenTypeHint: string }>;
+
+/** 失効の先の失敗のしかた。`Rejected` は Apple が断る（400）、`Unreachable` は届かない */
+type RevocationFailure = "Rejected" | "Unreachable";
+
 type SignInAtOptions = Readonly<{
   /** トークンを返す直前に待つフック。同時のコールバックの競合を再現するときに使う */
   beforeTokenResponse?: () => Promise<void>;
@@ -61,6 +69,12 @@ export type FakeSignInProviders = Readonly<{
    * Apple は `error=user_cancelled_authorize` をフォームの POST で戻す
    */
   cancelAt: (browser: Browser, authorizationURL: URL, error?: string) => Promise<URL>;
+  /**
+   * Apple が受け付けた失効。Apple の文書（Revoke tokens）の形で、正しい client secret とともに送られたものだけが入る
+   */
+  appleRevocations: () => ReadonlyArray<AppleRevocation>;
+  /** これより後の失効を、`failure` のしかたで失敗させる */
+  failAppleRevocations: (failure: RevocationFailure) => void;
 }>;
 
 /** リクエストを送る先（auth-test-harness.ts の `request`） */
@@ -240,6 +254,8 @@ const expectedClientIdOf = (provider: Provider): string => {
 export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
   const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
   const issued = new Map<string, IssuedGrant>();
+  const revocations: Array<AppleRevocation> = [];
+  let revocationFailure: RevocationFailure | undefined;
 
   /**
    * Apple が受ける client secret か。Apple の文書（Creating a client secret）の形で、この鍵で署名してあるか。
@@ -293,7 +309,31 @@ export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
       token_type: "Bearer",
       expires_in: 3600,
       id_token: idTokenOf(provider, grant.identity),
+      // Apple はコードを引き換えると refresh token も返す。アカウントの削除で失効させる
+      ...(provider === "apple" ? { refresh_token: `refresh-${code}` } : {}),
     });
+  };
+
+  /** Apple の失効の先。client_id と client secret が違えば、本物と同じく invalid_client で断る */
+  const revokeEndpoint = async (request: Request) => {
+    if (revocationFailure === "Unreachable") {
+      throw new TypeError("fetch failed");
+    }
+    const form = new URLSearchParams(await request.text());
+    if (
+      form.get("client_id") !== APPLE_CLIENT_ID ||
+      !(await isAppleClientSecret(form.get("client_secret") ?? ""))
+    ) {
+      return fail("invalid_client");
+    }
+    if (revocationFailure === "Rejected") {
+      return fail("invalid_request");
+    }
+    revocations.push({
+      token: form.get("token") ?? "",
+      tokenTypeHint: form.get("token_type_hint") ?? "",
+    });
+    return new Response(null, { status: 200 });
   };
 
   const realFetch = globalThis.fetch;
@@ -304,6 +344,8 @@ export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
         return tokenEndpoint("google", request);
       case APPLE_TOKEN_ENDPOINT:
         return tokenEndpoint("apple", request);
+      case APPLE_REVOKE_ENDPOINT:
+        return revokeEndpoint(request);
       default:
         return realFetch(input, init);
     }
@@ -364,6 +406,10 @@ export const fakeSignInProviders = async (): Promise<FakeSignInProviders> => {
             state,
           });
       }
+    },
+    appleRevocations: () => [...revocations],
+    failAppleRevocations: (failure) => {
+      revocationFailure = failure;
     },
   };
 };

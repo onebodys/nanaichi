@@ -1,0 +1,10 @@
+{
+  "endpoint": "DELETE /api/account",
+  "requests": [
+    {
+      "name": "アカウントを削除する",
+      "apps": ["Web", "iPhone"],
+      "path": "/api/account"
+    }
+  ]
+}

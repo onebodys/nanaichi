@@ -6,10 +6,27 @@ import SwiftUI
 /// Mac は設定のアカウントのタブに、iPhone はアカウントの画面に置く
 struct AccountSection<Services: RecordStoreServices>: View {
     let model: RecordStoreModel<Services>
+    /// アカウントの削除の確かめを出している（iPhone だけ）
+    @State private var confirmingDeletion = false
 
     private var device: String { model.thisDevice.name }
 
     var body: some View {
+        section
+            // アカウントの削除は iPhone だけに置く。Mac は凍結中（ADR 0035）
+            #if !os(macOS)
+                .alert("アカウントを削除しますか？", isPresented: $confirmingDeletion) {
+                    Button("削除する", role: .destructive) { Task { await model.deleteAccount() } }
+                    Button("キャンセル", role: .cancel) {}
+                } message: {
+                    Text(
+                        "このアカウントのタイマーの記録・ジャーナル・タスク・設定がすべて消え、元に戻せません。MCP の連携の許可も消えます。ほかの端末でもログアウトします。この端末の、ログインしていないときの記録はそのまま残ります。"
+                    )
+                }
+            #endif
+    }
+
+    private var section: some View {
         Section {
             switch model.account {
             case .signedOut:
@@ -37,6 +54,19 @@ struct AccountSection<Services: RecordStoreServices>: View {
                             .accessibilityIdentifier("account.email")
                     }
                     Text("記録はアカウントに保存され、他の端末と同期します。")
+                }
+                #if !os(macOS)
+                    // 記録とすべての端末のログインを消す（GLOSSARY「アカウントの削除」、ADR 0037）。確かめは1回だけ
+                    Button("アカウントを削除", role: .destructive) { confirmingDeletion = true }
+                        // 取り込みの途中で消すと、アカウントへ移してこの端末から消した記録まで消える
+                        .disabled(model.importer?.isRunning == true)
+                        .accessibilityIdentifier("account.delete")
+                #endif
+            case .deletingAccount:
+                LabeledContent {
+                    ProgressView().controlSize(.small)
+                } label: {
+                    Text("アカウントを削除しています")
                 }
             case .signingOut:
                 LabeledContent {

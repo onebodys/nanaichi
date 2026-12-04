@@ -12,7 +12,7 @@ import {
 } from "./alert-settings.ts";
 import { AdvanceMode } from "../domain/advance-mode.ts";
 import { TagName, type TagDeletion, type TagUsage } from "../domain/tag.ts";
-import { signOut } from "./auth-client.ts";
+import { accountDeletion, signOut, useAccountDeletion } from "./auth-client.ts";
 import { Button, LinkButton } from "./components/ui/button.tsx";
 import {
   Select,
@@ -52,6 +52,8 @@ import {
   type PhaseAlert,
 } from "./phase-alert.ts";
 import {
+  accountDeletionFailedMessageOf,
+  accountDeletionNoteOf,
   advanceChoiceLabelOf,
   entryCountLabelOf,
   permissionNoteOf,
@@ -575,6 +577,8 @@ const DeviceSessionRow = ({
 /** ログインする前にこの端末で記録した、まだアカウントにないセッション（ADR 0020）。いつでも取り込める */
 const DeviceRecordsRows = () => {
   const { state, start, discard } = useImports();
+  // アカウントを消している間に取り込むと、アカウントへ移してこの端末から消した記録まで消える
+  const deleting = useAccountDeletion().kind === "Deleting";
   switch (state.kind) {
     case "Checking":
       return <Row label="この端末の記録" description="読み込み中…" />;
@@ -601,7 +605,7 @@ const DeviceRecordsRows = () => {
             }
           >
             {sessions.length > 0 && (
-              <Button variant="outline" onClick={start}>
+              <Button variant="outline" disabled={deleting} onClick={start}>
                 {state.last.kind === "Failed" ? "やり直す" : "取り込む"}
               </Button>
             )}
@@ -626,8 +630,63 @@ const DeviceRecordsRows = () => {
   }
 };
 
+/**
+ * アカウントの削除（GLOSSARY「アカウントの削除」、ADR 0037）。消えるものを書いた確かめを1回だけ出し、「削除する」ですぐに消す。
+ * もう一度のログインや文字の入力は求めない
+ */
+const AccountDeletionRow = () => {
+  const deletion = useAccountDeletion();
+  // 取り込みの途中で消すと、アカウントへ移してこの端末から消した記録まで消える
+  const importing = useImports().state.kind === "Running";
+  const [confirming, setConfirming] = useState(false);
+  // 「削除する」はダイアログを閉じてから消し始める。二重に押しても `accountDeletion` は1回しか送らない
+  const start = () => {
+    setConfirming(false);
+    if (!importing) {
+      void accountDeletion.start();
+    }
+  };
+  return (
+    <>
+      <Row label="アカウントの削除" description={accountDeletionNoteOf(deletion, importing)}>
+        <AlertDialog open={confirming} onOpenChange={setConfirming}>
+          <AlertDialogTrigger
+            render={
+              <Button variant="destructive" disabled={deletion.kind === "Deleting" || importing} />
+            }
+          >
+            アカウントを削除
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>アカウントを削除しますか？</AlertDialogTitle>
+              <AlertDialogDescription>
+                このアカウントのタイマーの記録・ジャーナル・タスク・設定がすべて消え、元に戻せません。MCP
+                の連携の許可も消えます。ほかの端末でもログアウトします。この端末の、ログインしていないときの記録はそのまま残ります。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>キャンセル</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={start}>
+                削除する
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </Row>
+      {deletion.kind === "Failed" && (
+        <p role="alert" className="px-5 pb-3 text-sm text-destructive">
+          {accountDeletionFailedMessageOf(deletion.error)}
+        </p>
+      )}
+    </>
+  );
+};
+
 const AccountSection = () => {
   const recordStore = useRecordStore();
+  // 消している間にログアウトしてページを移ると、削除の要求が途中で止まりうる
+  const deleting = useAccountDeletion().kind === "Deleting";
   switch (recordStore.kind) {
     case "Device":
       return (
@@ -646,10 +705,11 @@ const AccountSection = () => {
       return (
         <Section id="settings-account" title="アカウント" perDevice={false}>
           <Row label={recordStore.user.name}>
-            <Button variant="outline" onClick={() => void signOut()}>
+            <Button variant="outline" disabled={deleting} onClick={() => void signOut()}>
               ログアウト
             </Button>
           </Row>
+          <AccountDeletionRow />
           <DeviceRecordsRows />
         </Section>
       );

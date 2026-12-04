@@ -11,6 +11,7 @@ import NanaichiDomain
 /// 同時に複数の 401 が返ると `onSignedOut` は2回以上呼ばれうるので、アプリの側は何回呼ばれても同じ結果になるようにする
 public actor AccountBackend: Backend, TaskBackend {
     private let api: ApiClient
+    private let onSignedOut: @Sendable () -> Void
     private let clock: @Sendable () -> Instant
     private let openSocket: OpenSyncSocket
     private let scheduler: any SyncScheduler
@@ -32,6 +33,7 @@ public actor AccountBackend: Backend, TaskBackend {
         onSignedOut: @escaping @Sendable () -> Void
     ) {
         api = ApiClient(server: server, session: session, token: token, onSignedOut: onSignedOut)
+        self.onSignedOut = onSignedOut
         self.clock = clock
         self.openSocket = openSocket ?? WebSocketSyncSocket.opener(server: server, token: token)
         self.scheduler = scheduler
@@ -149,6 +151,16 @@ public actor AccountBackend: Backend, TaskBackend {
         await api.call(.get("me"), as: MeBody.self).map { AccountUser(name: $0.user.name, email: Sensitive($0.user.email)) }
     }
 
+    /// アカウントを削除する（`DELETE /api/account`、GLOSSARY「アカウントの削除」、ADR 0037）。
+    /// 記録とすべての端末のログインが消え、このトークンも使えなくなる。消せなければ何も変わらず、もう一度消せる。
+    /// 手元のトークンを消して同期を閉じるのはアプリ（ログアウトと同じ）
+    public func deleteAccount() async -> Result<Void, BackendError> {
+        // Web の `DeletedAccountJsonSchema` と同じく、消し終えた（`deleted: true`）と言った応答だけを成功にする
+        await api.call(.send(.delete, "account"), as: DeletedAccountBody.self).flatMap {
+            $0.deleted ? .success(()) : .failure(.broken)
+        }
+    }
+
     // MARK: - 取り込み（ADR 0020）
 
     /// この Mac の閉じたセッションの束を、アカウントへ取り込む（`POST /api/imports`）。
@@ -166,7 +178,8 @@ public actor AccountBackend: Backend, TaskBackend {
             continuation.finish()
             return stream
         }
-        let connection = SyncConnection(openSocket: openSocket, scheduler: scheduler, deliver: continuation)
+        let connection = SyncConnection(
+            openSocket: openSocket, scheduler: scheduler, deliver: continuation, onSignedOut: onSignedOut)
         let id = UUID()
         connections[id] = connection
         continuation.onTermination = { [weak self] _ in
@@ -244,6 +257,11 @@ public struct AccountUser: Hashable, Sendable {
         self.name = name
         self.email = email
     }
+}
+
+/// `DELETE /api/account` の応答（Web の `DeletedAccountJsonSchema`）
+private struct DeletedAccountBody: Decodable {
+    let deleted: Bool
 }
 
 /// `GET /api/me` の応答。ID と画像は使わないので読まない

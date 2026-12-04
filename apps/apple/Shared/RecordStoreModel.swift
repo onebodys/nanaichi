@@ -30,6 +30,8 @@ enum AccountStatus {
     case signingIn(SignInProvider)
     case signedIn(Loadable<AccountUser>)
     case signingOut
+    /// アカウントを削除している。消せたらこの端末の記録先に戻り、消せなければ `signedIn` に戻る
+    case deletingAccount(Loadable<AccountUser>)
 }
 
 /// アプリの間ずっと生きている部品。記録先を決め、記録先が替わるたびに画面の状態（`services`）を作り直す。
@@ -83,7 +85,7 @@ final class RecordStoreModel<Services: RecordStoreServices> {
     var recordStoreName: String {
         switch account {
         case .signedOut, .signingIn: "\(thisDevice.name) の記録"
-        case .signedIn, .signingOut: "アカウントの記録"
+        case .signedIn, .signingOut, .deletingAccount: "アカウントの記録"
         }
     }
 
@@ -142,7 +144,13 @@ final class RecordStoreModel<Services: RecordStoreServices> {
     private func loadUser(_ signedIn: SignedIn, id: UUID) async {
         let result = await signedIn.user()
         guard isCurrent(id) else { return }
-        account = .signedIn(Loadable.loading.replacing(with: result))
+        // 読み込んでいる間にアカウントの削除やログアウトを始めていたら、その様子のまま名前だけを入れる
+        let user = Loadable.loading.replacing(with: result)
+        switch account {
+        case .signedIn: account = .signedIn(user)
+        case .deletingAccount: account = .deletingAccount(user)
+        case .signedOut, .signingIn, .signingOut: break
+        }
     }
 
     private func isCurrent(_ id: UUID) -> Bool {
@@ -157,6 +165,16 @@ final class RecordStoreModel<Services: RecordStoreServices> {
     /// ログインが切れていた（401）。同時に飛んでいた通信のぶん何回も届くので、まだその記録先にいるときだけ戻す
     private func expired(_ id: UUID) async {
         guard case .account(let signedIn, let current) = recordStore, current == id else { return }
+        switch account {
+        // 自分で消している・ログアウトしている間に、ほかの通信に返った 401。どこへ戻すかは、その操作の結果で決める
+        case .deletingAccount, .signingOut: return
+        case .signedOut, .signingIn, .signedIn: break
+        }
+        await signOutByExpiry(signedIn)
+    }
+
+    /// ログインが切れたので、この端末の記録先に戻してホームで知らせる
+    private func signOutByExpiry(_ signedIn: SignedIn) async {
         open(.device)
         accountMessage = "ログインが切れました。もう一度ログインしてください。"
         signedOutByExpiry = true
@@ -213,5 +231,39 @@ final class RecordStoreModel<Services: RecordStoreServices> {
         await signedIn.signOut()
         // 待っている間にログインが切れて、もう戻していることがある
         if isCurrent(id) { open(.device) }
+    }
+
+    /// アカウントを削除し（GLOSSARY「アカウントの削除」、ADR 0037）、ログアウトと同じくこの端末の記録先に戻す。
+    /// 消せなければアカウントの記録先のまま理由を出す。サーバーは途中で失敗しても、もう一度消せば消し切れる
+    func deleteAccount() async {
+        guard case .account(let signedIn, let id) = recordStore, case .signedIn(let user) = account else { return }
+        // 取り込みの途中で消すと、アカウントへ移してこの端末から消した記録まで消える
+        if importer?.isRunning == true {
+            accountMessage = "取り込みが終わってから削除してください。"
+            return
+        }
+        accountMessage = nil
+        account = .deletingAccount(user)
+        importer?.deletingAccount = true
+        let result = await signedIn.deleteAccount()
+        guard isCurrent(id) else { return }
+        switch result {
+        case .success: open(.device)
+        // ほかの端末で消したなどで、もうログインが切れていた
+        case .failure(.rejected(.unauthenticated)): await signOutByExpiry(signedIn)
+        case .failure(let error):
+            // 削除している間に読み込み終えた名前を残す
+            if case .deletingAccount(let latest) = account { account = .signedIn(latest) }
+            importer?.deletingAccount = false
+            accountMessage = accountDeletionFailureMessageOf(error)
+        }
+    }
+}
+
+/// アカウントを削除できなかったときの文言（Web の `accountDeletionFailedMessageOf`）
+private func accountDeletionFailureMessageOf(_ error: BackendError) -> String {
+    switch error {
+    case .unreachable: "通信できなかったので、アカウントを削除できませんでした。つながってから、もう一度お試しください。"
+    case .rejected, .storageFailed, .broken: "アカウントを削除できませんでした。もう一度お試しください。"
     }
 }

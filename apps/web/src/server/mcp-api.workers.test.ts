@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import * as v from "valibot";
 import {
@@ -527,6 +528,25 @@ describe("アクセストークンの確認", () => {
     const res = await rpc(`${header}.${forged}.${signature}`, "tools/list");
 
     expect(res.status).toBe(401);
+  });
+
+  test("アカウントを削除すると、トークンは使えなくなり、連携の許可とトークンの行も消える", async () => {
+    const { headers, userId } = await signInAs("me@example.com");
+    const accessToken = await connectClient(headers.get("cookie") ?? "");
+    const rowsOf = async (table: string) =>
+      (await env.DB.prepare(`select count(*) as n from "${table}" where "userId" = ?`)
+        .bind(userId)
+        .first<number>("n")) ?? 0;
+    // アクセストークンは JWT で D1 に置かない（ADR 0023）。置くのは連携の許可とリフレッシュトークン
+    const tables = ["oauthConsent", "oauthRefreshToken"];
+    expect((await rpc(accessToken, "tools/list")).status).toBe(200);
+    expect(await Promise.all(tables.map(rowsOf))).not.toContain(0);
+
+    const res = await request("/api/account", { method: "DELETE", headers });
+
+    expect(res.status).toBe(200);
+    expect((await rpc(accessToken, "tools/list")).status).toBe(403);
+    expect(await Promise.all(tables.map(rowsOf))).toEqual([0, 0]);
   });
 
   test("許可リストに載っていないユーザーのトークンでは 403 になる", async () => {

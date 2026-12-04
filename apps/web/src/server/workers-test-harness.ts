@@ -114,6 +114,21 @@ export const request = (path: string, init?: RequestInit, origin = ORIGIN): Prom
   );
 
 /**
+ * `bindings` を足した環境でアプリにリクエストする。Apple のログインの secret（`APPLE_*`）を足して、
+ * Apple を設定した環境にするときに使う（fake-sign-in-providers.ts の `appleBindings`）
+ */
+export const requestWith =
+  (bindings: Readonly<Partial<Env>>) =>
+  (path: string, init?: RequestInit): Promise<Response> =>
+    Promise.resolve(
+      app.fetch(
+        new Request(`${ORIGIN}${path}`, init),
+        { ...testEnv, ...bindings },
+        createExecutionContext(),
+      ),
+    );
+
+/**
  * 画面が出しているセッションの ID。操作の本文の `session` に添える。画面と同じく、いまのセッションを読んで決める。
  * セッションがなければ、どのセッションでもない ID
  */
