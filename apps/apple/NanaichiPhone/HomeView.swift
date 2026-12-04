@@ -174,19 +174,14 @@ private struct AccountScreen: View {
     }
 }
 
-/// プライバシーポリシーと利用規約（Issue #167）。Web のページ（`/privacy`・`/terms`）を、アプリの外のブラウザ（Safari など）で開く。
-/// 開発用のサーバーにつないでいても、載せているのは本番のページなので本番の URL を開く
+/// プライバシーポリシーと利用規約（Issue #167）。Web のページ（`/privacy`・`/terms`）を、アプリの外のブラウザ（Safari など）で開く
 private struct LegalSection: View {
     var body: some View {
         Section {
-            Link("プライバシーポリシー", destination: Self.page("privacy"))
+            Link("プライバシーポリシー", destination: AccountServer.privacyPolicyURL)
                 .accessibilityIdentifier("account.privacy")
-            Link("利用規約", destination: Self.page("terms"))
+            Link("利用規約", destination: AccountServer.termsURL)
                 .accessibilityIdentifier("account.terms")
         }
-    }
-
-    private static func page(_ path: String) -> URL {
-        AccountServer.production.appending(path: path)
     }
 }

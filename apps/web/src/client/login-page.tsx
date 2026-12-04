@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Result } from "@praha/byethrow";
 import { authClient } from "./auth-client.ts";
 import { LinkButton } from "./components/ui/button.tsx";
+import { LegalLinks } from "./legal-links.tsx";
 import { LogoMark } from "./logo-mark.tsx";
 
 /**
@@ -141,31 +142,12 @@ export const LoginPage = ({ error }: LoginPageProps) => {
 
         {import.meta.env.DEV && deviceSession.kind === "Clear" && <TestSignInForm />}
 
+        {/* ログインする前に読めるよう、ログインのボタンの下に置く */}
         <LegalLinks />
       </div>
     </main>
   );
 };
-
-/**
- * プライバシーポリシーと利用規約（Issue #167）。ログインする前に読めるよう、ログインのボタンの下に置く。
- * ホーム画面に追加した PWA では同じ窓で開くと戻れないので、新しいタブ（PWA ではブラウザ）で開く
- */
-const LegalLinks = () => (
-  <nav aria-label="サービスについて" className="flex gap-4 text-xs text-muted-foreground">
-    <a
-      href="/privacy"
-      target="_blank"
-      rel="noopener"
-      className="underline-offset-4 hover:underline"
-    >
-      プライバシーポリシー
-    </a>
-    <a href="/terms" target="_blank" rel="noopener" className="underline-offset-4 hover:underline">
-      利用規約
-    </a>
-  </nav>
-);
 
 /**
  * 1ラウンドの流れ（集中7分 + ジャーナル1分を3セット、そのあと休憩5分）を、長さに比例した帯で見せる。

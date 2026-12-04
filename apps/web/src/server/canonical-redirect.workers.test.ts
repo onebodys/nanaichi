@@ -14,6 +14,8 @@ describe("workers.dev へのリクエスト", () => {
     ["アプリ", "/"],
     ["アプリの画面", "/history?date=2026-11-03"],
     ["LP", "/lp"],
+    ["プライバシーポリシー", "/privacy"],
+    ["利用規約", "/terms"],
     ["静的アセット", "/landing/og.png"],
     ["Service Worker", "/sw.js"],
     ["API", "/api/health"],
