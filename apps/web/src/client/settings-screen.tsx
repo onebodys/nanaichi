@@ -640,7 +640,10 @@ type AccountDeletion =
  */
 const AccountDeletionRow = () => {
   const [deletion, setDeletion] = useState<AccountDeletion>({ kind: "Idle" });
+  const [confirming, setConfirming] = useState(false);
+  // 「削除する」はダイアログを閉じてから消し始める。消している間はトリガーを押せないので、二重に送らない
   const start = async () => {
+    setConfirming(false);
     setDeletion({ kind: "Deleting" });
     const result = await deleteAccount();
     if (Result.isFailure(result)) {
@@ -657,7 +660,7 @@ const AccountDeletionRow = () => {
             : "記録と設定をすべて消し、すべての端末でログアウトします。"
         }
       >
-        <AlertDialog>
+        <AlertDialog open={confirming} onOpenChange={setConfirming}>
           <AlertDialogTrigger
             render={<Button variant="destructive" disabled={deletion.kind === "Deleting"} />}
           >
