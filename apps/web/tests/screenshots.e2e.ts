@@ -141,6 +141,27 @@ describe("ログイン画面のスクリーンショット", () => {
   }
 });
 
+/** ログインしていないブラウザで、プライバシーポリシーと利用規約（Issue #167）を撮る。オーナーが文面を確かめる */
+describe("プライバシーポリシーと利用規約のスクリーンショット", () => {
+  for (const viewport of VIEWPORTS) {
+    test(`${viewport.label}の幅で、プライバシーポリシーと利用規約を撮る`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width: viewport.width, height: viewport.height });
+      await app.open("/privacy");
+      await expect(
+        screen.getByRole("heading", { level: 1, name: "プライバシーポリシー" }),
+      ).toBeVisible();
+      await capture(app, browser, viewport, "00-プライバシーポリシー");
+      await app.open("/terms");
+      await expect(screen.getByRole("heading", { level: 1, name: "利用規約" })).toBeVisible();
+      await capture(app, browser, viewport, "00-利用規約");
+    });
+  }
+});
+
 /**
  * 主な画面を PC の幅とスマホの幅で撮る（docs/E2E.md「スクリーンショットを残す」）。
  * オーナーが手元で動かさずに画面を見られるよう、CI が artifact に載せる。

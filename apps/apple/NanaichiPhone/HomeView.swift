@@ -1,3 +1,4 @@
+import NanaichiAccount
 import NanaichiDomain
 import NanaichiPresentation
 import SwiftUI
@@ -158,6 +159,7 @@ private struct AccountScreen: View {
             Form {
                 AccountSection(model: model)
                 if let importer = model.importer { DeviceRecordsSection(importer: importer) }
+                LegalSection()
             }
             .navigationTitle("アカウント")
             .navigationBarTitleDisplayMode(.inline)
@@ -169,5 +171,22 @@ private struct AccountScreen: View {
             }
         }
         .importPrompt(model.importer)
+    }
+}
+
+/// プライバシーポリシーと利用規約（Issue #167）。Web のページ（`/privacy`・`/terms`）を、アプリの外のブラウザ（Safari など）で開く。
+/// 開発用のサーバーにつないでいても、載せているのは本番のページなので本番の URL を開く
+private struct LegalSection: View {
+    var body: some View {
+        Section {
+            Link("プライバシーポリシー", destination: Self.page("privacy"))
+                .accessibilityIdentifier("account.privacy")
+            Link("利用規約", destination: Self.page("terms"))
+                .accessibilityIdentifier("account.terms")
+        }
+    }
+
+    private static func page(_ path: String) -> URL {
+        AccountServer.production.appending(path: path)
     }
 }

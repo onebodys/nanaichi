@@ -74,7 +74,8 @@ export default defineConfig(({ mode, command }) => ({
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
   environments: {
-    // 画面は2枚。タイマーの SPA（index.html）と、`/lp` で見せる LP（lp.html、ADR 0024）。
+    // 入口は、タイマーの SPA（index.html）と、`/lp` で見せる LP（lp.html、ADR 0024）と、
+    // `/privacy`・`/terms` で見せるプライバシーポリシーと利用規約（Issue #167）。
     // Worker の環境にまで入口を足すと Worker のビルドが HTML を読もうとして失敗するので、client の環境にだけ書く
     client: {
       build: {
@@ -82,6 +83,8 @@ export default defineConfig(({ mode, command }) => ({
           input: {
             index: fileURLToPath(new URL("./index.html", import.meta.url)),
             lp: fileURLToPath(new URL("./lp.html", import.meta.url)),
+            privacy: fileURLToPath(new URL("./privacy.html", import.meta.url)),
+            terms: fileURLToPath(new URL("./terms.html", import.meta.url)),
           },
         },
       },
