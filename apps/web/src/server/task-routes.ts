@@ -17,7 +17,7 @@ export const taskRoutes = new Hono<AppEnv>()
   .put("/settings/tasks", async (c) =>
     respond(c, await userDOOf(c).changeTaskSetting(await bodyOf(c), await taskFlagOf(c))),
   )
-  .use("/tasks", requireTaskFlag)
+  // `/tasks/*` は `/tasks` にも当たるので、1回だけ登録する（2回だと一覧と作成でフラグを2回評価する）
   .use("/tasks/*", requireTaskFlag)
   .get("/tasks", async (c) => respond(c, await userDOOf(c).getTasks()))
   .post("/tasks", async (c) => respond(c, await userDOOf(c).createTask(await bodyOf(c))))

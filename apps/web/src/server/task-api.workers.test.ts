@@ -409,11 +409,13 @@ describe("ToDo の機能フラグ", () => {
     expect(await tasksFeatureNow()).toBe(false);
   });
 
-  test("評価にはユーザーの ID だけを渡し、メールアドレスは渡さない", async () => {
+  test("評価は要求ごとに1回で、ユーザーの ID だけを渡し、メールアドレスは渡さない", async () => {
     await request("/api/me", { headers });
     await getTaskSetting();
+    await listTasks();
+    await createTask("README の更新");
 
-    expect(taskFlagContexts()).toEqual([{ userId }, { userId }]);
+    expect(taskFlagContexts()).toEqual([{ userId }, { userId }, { userId }, { userId }]);
   });
 
   test("オフなら、有効にしてある ToDo の設定も無効と見える", async () => {

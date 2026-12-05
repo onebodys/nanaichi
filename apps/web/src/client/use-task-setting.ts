@@ -69,7 +69,13 @@ export const useTaskSetting = (api: TaskApi | undefined) => {
     errorMessage,
     change,
     refresh,
-    receive: (setting: TaskSetting) => setView({ kind: "Loaded", setting }),
+    // ToDo を使えないページ（この端末の記録先か、ToDo の機能フラグがオフ）では、ほかのタブで変えた設定が届いても出さない
+    receive: (setting: TaskSetting) => {
+      if (api === undefined) {
+        return;
+      }
+      setView({ kind: "Loaded", setting });
+    },
   };
 };
 

@@ -43,7 +43,10 @@ export const setTaskFlag = (browser: Browser, on: boolean): Promise<null> =>
     const current = flags.find((flag) => flag.key === "tasks");
     const others = (current?.rules ?? [])
       .flatMap((rule) => rule.conditions)
-      .flatMap((condition) => (Array.isArray(condition.value) ? condition.value : []))
+      // `in` は ID の配列、Local Explorer で作った `equals` は ID の文字列
+      .flatMap((condition) =>
+        Array.isArray(condition.value) ? condition.value : [condition.value],
+      )
       .filter((id): id is string => typeof id === "string" && id !== me.user.id);
     const ids = turnOn ? [...others, me.user.id] : others;
     const rules =
@@ -64,6 +67,7 @@ export const setTaskFlag = (browser: Browser, on: boolean): Promise<null> =>
           variations: { on: true, off: false },
           rules,
         })
-      : send(`${api}/${appId}/flags/tasks`, "PATCH", { rules }));
+      : // Local Explorer で無効にしてあっても、ルールが効くように有効に戻す
+        send(`${api}/${appId}/flags/tasks`, "PATCH", { enabled: true, rules }));
     return null;
   }, on);
