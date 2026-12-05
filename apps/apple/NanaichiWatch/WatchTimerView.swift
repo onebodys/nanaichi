@@ -4,11 +4,30 @@ import SwiftUI
 
 /// Watch の画面（ADR 0031）。いちばん小さい Apple Watch SE 3（40mm）でスクロールせずに収まるよう、
 /// フェーズと残り時間と何セット目かと、文言のない操作のボタンだけを置く（Issue #122）。
-/// 要素の識別子は iPhone の画面とそろえる（XCUITest が同じ名前で読む）
+/// 要素の識別子は iPhone の画面とそろえる（XCUITest が同じ名前で読む）。
+/// セッション中は操作のボタンに録音ボタンを並べ、録音しているあいだは録音の画面に替える（Issue #74）
 struct WatchTimerView: View {
     let model: WatchModel
+    let recordings: RecordingModel
 
     var body: some View {
+        Group {
+            switch recordings.state {
+            case .recording: RecordingScreen(model: recordings)
+            case .idle, .preparing: timer
+            }
+        }
+        // 断られた録音とマイクの許可の知らせは、1つずつ重ねて出す
+        .alert(
+            recordings.notices.first ?? "",
+            isPresented: Binding(
+                get: { !recordings.notices.isEmpty }, set: { if !$0 { recordings.dismissNotice() } })
+        ) {
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder private var timer: some View {
         let face = model.face
         VStack(spacing: 2) {
             switch face.screen {
@@ -42,6 +61,10 @@ struct WatchTimerView: View {
                             isEnabled: control.isEnabled, identifier: "operation.\(button.kind.rawValue)"
                         ) { model.operate(button.kind) }
                     }
+                    // 録音は iPhone に届かないあいだもできる（ADR 0031）ので、操作のボタンを押せないときも押せる
+                    RecordButton(unsettled: recordings.unsettled, inJournalPhase: isJournalPhase(state)) {
+                        recordings.start(shown: model.loading)
+                    }
                 }
             }
         }
@@ -63,6 +86,13 @@ struct WatchTimerView: View {
         ) {
             Button("OK", role: .cancel) {}
         }
+    }
+}
+
+private func isJournalPhase(_ state: UnendedTimerState) -> Bool {
+    switch state {
+    case .journal: true
+    case .idle, .focus, .breakTime, .awaitingAdvance: false
     }
 }
 

@@ -1,0 +1,138 @@
+import XCTest
+
+/// Watch の音声入力の録音（GLOSSARY の「録音」、Issue #74）。
+///
+/// マイクの代わり（`StubRecorder`）で録音し、iPhone の代わり（`StubPhoneLink`）が、iPhone のアプリと同じく録音を記録先に書いて
+/// 結果を返す（文字にする代わりに決まった本文にする）。録音ボタンと録音の画面は、いちばん小さい Apple Watch SE 3（40mm）に
+/// スクロールせずに収まるかを確かめる（`scripts/ui-test.sh` が選ぶ）
+final class WatchRecordingTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    /// 録音ボタンの値（iPhone で記入になっていない録音の数）が `condition` を満たすまで待つ
+    @MainActor
+    private func waitForUnsettled(
+        _ record: XCUIElement, _ condition: String, timeout: TimeInterval = 20, file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let met = expectation(for: NSPredicate(format: condition), evaluatedWith: record)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [met], timeout: timeout), .completed,
+            "録音ボタンの値が \(condition) にならない: \(String(describing: record.value))", file: file, line: line)
+    }
+
+    /// ジャーナル中は録音ボタンをジャーナルの色にし、SE 3 に収まる。押すと録音の画面（残り秒と ✓ と ×）になり、
+    /// 録音しているあいだもタイマーは裏で進む。✓ で送った録音は iPhone で記入になり、記入になっていない録音として残らない
+    @MainActor
+    func testRecordsInJournalAndSends() {
+        // 集中の7分と30秒
+        let app = launchWatch(phone: "stub", environment: ["NANAICHI_WATCH_PHONE_STARTED_AGO": String(7 * 60 + 30)])
+        tapWhenEnabled(app.buttons["timer.start"])
+        waitFor(app, "timer.phase", toRead: "ジャーナル")
+        let record = app.buttons["watch.record"]
+        assertIconButton(record, reads: "録音")
+        assertFitsOnScreen(app, screenshot: "16-ジャーナル中の録音ボタン")
+        let countdown = app.staticTexts["timer.countdown"]
+        let before = countdown.label
+
+        record.tap()
+        let remaining = app.staticTexts["recording.remaining"]
+        XCTAssertTrue(remaining.waitForExistence(timeout: 10), "録音の画面にならない")
+        XCTAssertTrue(remaining.label.hasPrefix("残り "), "残り秒が出ない: \(remaining.label)")
+        assertIconButton(app.buttons["recording.send"], reads: "録音を送る")
+        assertIconButton(app.buttons["recording.discard"], reads: "録音を捨てる")
+        XCTAssertFalse(app.buttons["operation.Pause"].exists, "録音の画面に操作のボタンが出ている")
+        assertFitsOnScreen(app, screenshot: "17-録音の画面")
+
+        app.buttons["recording.send"].tap()
+        XCTAssertTrue(record.waitForExistence(timeout: 10), "送ってもタイマーの画面に戻らない")
+        XCTAssertNotEqual(countdown.label, before, "録音しているあいだにタイマーが進んでいない")
+        waitForUnsettled(record, "value == nil OR value == ''")
+    }
+
+    /// iPhone に届かないあいだも録音でき（操作のボタンは押せない）、録音ボタンに記入になっていない録音の数を出す。
+    /// 届くようになると送り直し、iPhone で記入になると数が消える。代わりの iPhone は、録音を送ろうとしてから 8 秒後に届くようになる
+    @MainActor
+    func testRecordingWhileUnreachableIsSettledWhenReachable() {
+        let app = launchWatch(
+            phone: "unreachable",
+            environment: ["NANAICHI_WATCH_PHONE_STARTS_AFTER": "0", "NANAICHI_WATCH_PHONE_REACHABLE_AFTER_RECORDING": "8"])
+        waitFor(app, "timer.phase", toRead: "集中")
+        XCTAssertTrue(app.images["watch.unreachable"].exists)
+        XCTAssertFalse(app.buttons["operation.Pause"].isEnabled, "iPhone に届かないのに一時停止を押せる")
+        let record = app.buttons["watch.record"]
+        XCTAssertTrue(record.isEnabled, "iPhone に届かないと録音できない")
+
+        record.tap()
+        let send = app.buttons["recording.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10), "録音の画面にならない")
+        send.tap()
+        waitForUnsettled(record, "value == '記入になっていない録音 1件'", timeout: 5)
+        attachScreenshot(named: "18-iPhone に届かないあいだの録音")
+
+        XCTAssertTrue(app.images["watch.unreachable"].waitForNonExistence(timeout: 20), "iPhone に届くようにならない")
+        waitForUnsettled(record, "value == nil OR value == ''")
+    }
+
+    /// iPhone がセッションを終えたことが Watch に届く前に録音すると、iPhone は記入にせずに断り、Watch に知らせる。
+    /// 代わりの iPhone は、Watch で開始したセッションを Watch に知らせずにすぐ終える
+    @MainActor
+    func testRefusedRecordingIsNotified() {
+        let app = launchWatch(phone: "stub", environment: ["NANAICHI_WATCH_PHONE_ENDS_SILENTLY_AFTER": "0"])
+        tapWhenEnabled(app.buttons["timer.start"])
+        waitFor(app, "timer.phase", toRead: "集中")
+        let record = app.buttons["watch.record"]
+        record.tap()
+        let send = app.buttons["recording.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10), "録音の画面にならない")
+        send.tap()
+
+        // watchOS のアラートは XCUITest の alerts に出ないので、文言で探す
+        let notice = app.staticTexts["録音を記入にできませんでした。セッションが終わっていました。"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 20), "断られたことを知らせない")
+        attachScreenshot(named: "19-断られた録音の知らせ")
+        app.buttons["OK"].tap()
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 10), "知らせを閉じられない")
+        waitForUnsettled(record, "value == nil OR value == ''")
+    }
+
+    /// マイクの使用を断られていたら、録音ボタンを押したときに設定で許可するよう知らせ、録音の画面にしない
+    @MainActor
+    func testMicrophoneDeniedIsNotified() {
+        let app = launchWatch(phone: "stub", environment: ["NANAICHI_WATCH_MIC": "denied"])
+        tapWhenEnabled(app.buttons["timer.start"])
+        waitFor(app, "timer.phase", toRead: "集中")
+        app.buttons["watch.record"].tap()
+
+        let notice = app.staticTexts[
+            "マイクが許可されていません。Watch の設定の「プライバシーとセキュリティ」>「マイク」で nanaichi を許可してください。"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 10), "マイクを許可するよう知らせない")
+        XCTAssertFalse(app.staticTexts["recording.remaining"].exists, "マイクを使えないのに録音の画面になる")
+        attachScreenshot(named: "20-マイクが許可されていない")
+    }
+
+    /// × で捨てた録音は送らず、記入になっていない録音に数えない。録音は決めた秒数で自動で止めて送る
+    /// （60 秒の代わりに 3 秒にする）。iPhone に届かないので、送った録音は数に残る
+    @MainActor
+    func testDiscardAndAutoSend() {
+        let app = launchWatch(
+            phone: "unreachable",
+            environment: ["NANAICHI_WATCH_PHONE_STARTS_AFTER": "0", "NANAICHI_WATCH_RECORDING_LIMIT": "3"])
+        waitFor(app, "timer.phase", toRead: "集中")
+        let record = app.buttons["watch.record"]
+
+        record.tap()
+        let discard = app.buttons["recording.discard"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 10), "録音の画面にならない")
+        discard.tap()
+        XCTAssertTrue(record.waitForExistence(timeout: 10), "捨ててもタイマーの画面に戻らない")
+        waitForUnsettled(record, "value == nil OR value == ''", timeout: 2)
+
+        record.tap()
+        let remaining = app.staticTexts["recording.remaining"]
+        XCTAssertTrue(remaining.waitForExistence(timeout: 10), "録音の画面にならない")
+        XCTAssertTrue(remaining.waitForNonExistence(timeout: 10), "決めた秒数で止まらない")
+        waitForUnsettled(record, "value == '記入になっていない録音 1件'", timeout: 5)
+    }
+}

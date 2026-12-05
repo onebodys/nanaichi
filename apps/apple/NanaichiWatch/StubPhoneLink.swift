@@ -22,9 +22,23 @@
     /// - `NANAICHI_WATCH_PHONE_CURRENT_DELAY`: 今の様子の頼みに、何秒待ってから答えるか
     /// - `NANAICHI_WATCH_PHONE_LOSES_CURRENT`: はじめの何回の今の様子の頼みに、答えを返さないか。
     ///   届くようになった Watch が、今の様子を確かめ終えるまでボタンを押せなくし、確かめられなければ頼み直すのを見る
+    /// - `NANAICHI_WATCH_PHONE_REACHABLE_AFTER_RECORDING`: `unreachable` の iPhone が、Watch が録音を送ろうとしてから何秒後に
+    ///   届くようになるか。届かないあいだの録音が録音ボタンの数に入り、届いたあとに記入になって消えるのを見る（Issue #74）
+    /// - `NANAICHI_WATCH_PHONE_ENDS_SILENTLY_AFTER`: Watch で開始したセッションを、何秒後に Watch に知らせずに iPhone の側で
+    ///   終えるか。Watch が古い表示のまま録音し、セッションが終わっていたと断られるのを見る（Issue #74）
+    ///
+    /// 録音は、iPhone のアプリと同じく `settleRecordings` で記録先に書く。文字にする代わりに、決まった本文にする
     final class StubPhoneLink: PhoneLink {
         private let backend: DeviceBackend
-        private let reach: PhoneReach
+        private let reach: Mutex<PhoneReach>
+        private let reachableAfterRecording: Mutex<Duration?>
+        private let endsSilentlyAfter: Duration?
+        private let recordings = AsyncStream<RecordingLinkEvent>.makeStream()
+        /// `events()` で渡したストリーム。届くようになったことを、あとから知らせる
+        private let continuation = Mutex<AsyncStream<PhoneLinkEvent>.Continuation?>(nil)
+        /// iPhone の代わりが録音を置くフォルダ
+        private let phoneFolder = RecordingFolder(
+            directory: FileManager.default.temporaryDirectory.appending(path: "stub-phone-recordings-\(UUID().uuidString)"))
         private let startsAfter: Duration?
         private let recordStore = RecordStoreTag(
             store: RecordStoreId("stub"), generation: RecordStoreGeneration(launch: "stub", opened: 1))
@@ -36,9 +50,14 @@
 
         init?(_ environment: [String: String], clock: @escaping @Sendable () -> Instant) {
             switch environment["NANAICHI_WATCH_PHONE"] {
-            case "stub": reach = .reachable
-            case "unreachable": reach = .unreachable
+            case "stub": reach = Mutex(.reachable)
+            case "unreachable": reach = Mutex(.unreachable)
             default: return nil
+            }
+            reachableAfterRecording = Mutex(
+                environment["NANAICHI_WATCH_PHONE_REACHABLE_AFTER_RECORDING"].flatMap(Double.init).map { .seconds($0) })
+            endsSilentlyAfter = environment["NANAICHI_WATCH_PHONE_ENDS_SILENTLY_AFTER"].flatMap(Double.init).map {
+                .seconds($0)
             }
             let startedAgo = StartedAgoClock(
                 behindMs: environment["NANAICHI_WATCH_PHONE_STARTED_AGO"].flatMap(Double.init).map { Int64($0 * 1000) } ?? 0,
@@ -56,7 +75,8 @@
 
         func events() -> AsyncStream<PhoneLinkEvent> {
             let (stream, continuation) = AsyncStream<PhoneLinkEvent>.makeStream()
-            Task { [backend, reach, startsAfter, recordStore, startedAgo, manualAdvance] in
+            self.continuation.withLock { $0 = continuation }
+            Task { [self, backend, startsAfter, recordStore, startedAgo, manualAdvance, recordings] in
                 if !manualAdvance.isEmpty {
                     var mode = AdvanceMode.allAuto
                     for transition in manualAdvance { mode[transition] = .manual }
@@ -64,7 +84,8 @@
                 }
                 // iPhone が前に置いていった最新のスナップショット
                 continuation.yield(.message(await replyTo(.current, using: backend, recordStore: recordStore)))
-                continuation.yield(.reach(reach))
+                continuation.yield(.reach(self.reach.withLock { $0 }))
+                recordings.continuation.yield(.ready)
                 guard let startsAfter else { return }
                 try? await Task.sleep(for: startsAfter)
                 // iPhone の画面で開始すると、iPhone は替わったスナップショットを Watch に知らせる
@@ -81,12 +102,13 @@
         }
 
         func ask(_ message: WatchMessage) async -> PhoneMessage? {
-            switch reach {
+            switch reach.withLock({ $0 }) {
             case .reachable:
                 let answer = await replyTo(message, using: backend, recordStore: recordStore)
                 switch message {
                 case .start:
                     startedAgo.started()
+                    endSilently(answer)
                     return losesAnswer() ? nil : answer
                 case .operate: return losesAnswer() ? nil : answer
                 case .current:
@@ -100,6 +122,55 @@
     }
 
     extension StubPhoneLink {
+        func recordingEvents() -> AsyncStream<RecordingLinkEvent> { recordings.stream }
+
+        /// 届く iPhone なら、録音を iPhone の代わりのフォルダに写して届いたと知らせ、記録先に書いて結果を返す。
+        /// 届かないあいだは何もしない（OS が預かっていることにする。届くようになったら Watch が送り直す）
+        func send(_ recording: WatchRecording, audio: URL) {
+            guard reach.withLock({ $0 }) == .reachable else {
+                becomeReachableLater()
+                return
+            }
+            let arrived = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            guard (try? FileManager.default.copyItem(at: audio, to: arrived)) != nil,
+                (try? phoneFolder.adopt(recording, audio: arrived)) != nil
+            else { return }
+            recordings.continuation.yield(.delivered(recording.id))
+            Task { @MainActor [backend, recordStore, phoneFolder, recordings] in
+                let outcomes = await settleRecordings(
+                    in: phoneFolder, recordStore: { (backend, recordStore.store) },
+                    transcribe: { _ in .text(Sensitive("録音した")) })
+                for outcome in outcomes { recordings.continuation.yield(.outcome(outcome)) }
+            }
+        }
+
+        /// 届かない iPhone が、決めた秒数のあとに届くようになる（1回だけ）。Watch は届くようになったら残っている録音を送り直す
+        private func becomeReachableLater() {
+            let after = reachableAfterRecording.withLock { after in
+                defer { after = nil }
+                return after
+            }
+            guard let after else { return }
+            Task { [self] in
+                try? await Task.sleep(for: after)
+                reach.withLock { $0 = .reachable }
+                continuation.withLock { _ = $0?.yield(.reach(.reachable)) }
+                recordings.continuation.yield(.ready)
+            }
+        }
+
+        /// 開始したセッションを、決めた秒数のあとに Watch に知らせずに終える
+        private func endSilently(_ started: PhoneMessage) {
+            guard let endsSilentlyAfter, case .snapshot(let snapshot) = started,
+                case .session(_, _, let session, _) = snapshot.received.snapshot
+            else { return }
+            Task { [backend] in
+                try? await Task.sleep(for: endsSilentlyAfter)
+                _ = await backend.operateSession(
+                    id: SessionEventId(UUID().uuidString.lowercased())!, kind: .end, session: session.id)
+            }
+        }
+
         /// 答えを返さない頼みが残っていれば、1つ使って true
         private func losesAnswer() -> Bool { Self.takeOne(answersToLose) }
 
