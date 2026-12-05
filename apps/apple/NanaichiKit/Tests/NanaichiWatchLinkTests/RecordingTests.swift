@@ -1,0 +1,437 @@
+import Foundation
+import NanaichiDevice
+import NanaichiDomain
+import NanaichiPresentation
+import Synchronization
+import Testing
+
+@testable import NanaichiWatchLink
+
+// Watch の録音を iPhone で文字にして記入にする流れ（GLOSSARY の「録音」、Issue #74）。
+// WatchConnectivity のファイルの転送は、Watch のフォルダの音声を iPhone の受け取り口に写すことで代える
+
+private let t0 = Instant(iso8601: "2026-11-02T09:00:00.000Z")!
+
+private final class TestClock: Sendable {
+    private let now = Mutex(t0)
+    func read() -> Instant { now.withLock { $0 } }
+    func advance(seconds: Int64) { now.withLock { $0 = $0.adding(milliseconds: seconds * 1000) } }
+}
+
+private let store = RecordStoreTag(store: RecordStoreId("device"), generation: RecordStoreGeneration(launch: "l", opened: 1))
+
+private func newId() -> JournalEntryId { JournalEntryId(UUID().uuidString.lowercased())! }
+
+/// Watch と iPhone のフォルダと、iPhone の記録先
+@MainActor
+private final class Devices {
+    let clock = TestClock()
+    let backend: DeviceBackend
+    let watch: RecordingFolder
+    let phone: RecordingFolder
+    /// WatchConnectivity が届いたファイルを置く、iPhone の受け取り口
+    let inbox: URL
+    /// iPhone のいまの記録先の印
+    var phoneStore = store.store
+    private let root: URL
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "recording-tests-\(UUID().uuidString)")
+        watch = RecordingFolder(directory: root.appending(path: "watch"))
+        phone = RecordingFolder(directory: root.appending(path: "phone"))
+        inbox = root.appending(path: "inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let clock = clock
+        backend = DeviceBackend(location: .inMemory, clock: { clock.read() })
+    }
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    /// iPhone の記録先でセッションを始め、Watch が受け取るスナップショット
+    func start() async throws -> PhoneSnapshot {
+        let snapshot = try await backend.startSession(id: SessionEventId(UUID().uuidString.lowercased())!).get()
+        return PhoneSnapshot(received: Received(snapshot: snapshot, offset: await backend.clockOffset()), recordStore: store)
+    }
+
+    /// Watch で `shown` を出しているあいだに録音して、✓ で送る（音声を書いてフォルダに置く）
+    func record(shown: PhoneSnapshot) throws -> WatchRecording {
+        let recording = WatchRecording.starting(shown: .loaded(shown), deviceNow: clock.read(), newId: newId)!
+        try watch.prepare()
+        try Data("音声".utf8).write(to: watch.audioURL(of: recording.id))
+        try watch.keep(recording)
+        return recording
+    }
+
+    /// WatchConnectivity が Watch の送る録音を iPhone に届け、Watch が届いたと確かめる
+    func transfer() throws {
+        for recording in watch.toSend() {
+            let arrived = inbox.appending(path: UUID().uuidString)
+            try FileManager.default.copyItem(at: watch.audioURL(of: recording.id), to: arrived)
+            try phone.adopt(recording, audio: arrived)
+            watch.delivered(recording.id)
+        }
+    }
+
+    /// iPhone が置いている録音を文字にして書く
+    func settle(transcribe: (URL) async -> Transcription = { _ in .text(Sensitive("録音した")) }) async
+        -> [RecordingOutcome]
+    {
+        await settleRecordings(in: phone, recordStore: { (backend, phoneStore) }, transcribe: transcribe)
+    }
+
+    /// Watch が結果を受け取る。知らせる理由を返す
+    func deliver(_ outcomes: [RecordingOutcome]) -> [RecordingRefusal] {
+        outcomes.compactMap(watch.resolve)
+    }
+
+    func entries() async throws -> [JournalEntry] {
+        try await backend.getTimeline(before: nil).get().sessions.flatMap(\.entries)
+    }
+
+    /// どちらかの端末に残っている音声のファイル
+    func audioFiles() -> [String] {
+        [watch.directory, phone.directory, inbox].flatMap { directory in
+            ((try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? [])
+                .filter { !$0.hasSuffix(".json") }
+        }
+    }
+}
+
+private func sessionId(_ shown: PhoneSnapshot) -> SessionId? {
+    guard case .session(_, _, let session, _) = shown.received.snapshot else { return nil }
+    return session.id
+}
+
+@Test("Watch の録音を iPhone で文字にすると、録音したときのセッションのジャーナル記入として録音した時刻で記録され、音声のファイルはどちらの端末にも残らない")
+@MainActor
+func recordingBecomesEntry() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    devices.clock.advance(seconds: 30)
+    let recording = try devices.record(shown: shown)
+    devices.clock.advance(seconds: 40)
+
+    try devices.transfer()
+    let outcomes = await devices.settle()
+    let notices = devices.deliver(outcomes)
+
+    #expect(outcomes == [.written(id: recording.id)])
+    #expect(notices.isEmpty)
+    let entry = try #require(try await devices.entries().first)
+    #expect(entry.id == recording.id)
+    #expect(entry.sessionId == sessionId(shown))
+    #expect(entry.writtenAt == t0.adding(milliseconds: 30_000))
+    #expect(entry.body.unwrap() == "録音した")
+    #expect(devices.audioFiles().isEmpty)
+    #expect(devices.watch.recordings().isEmpty)
+    #expect(devices.phone.recordings().isEmpty)
+}
+
+@Test("セッションが終わったあとの録音は記入にならず、音声のファイルはどちらの端末にも残らず、Watch に一度だけ知らせる")
+@MainActor
+func recordingAfterSessionEndedIsRefused() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    devices.clock.advance(seconds: 60)
+    // iPhone で終えたことが Watch に届く前に録音した
+    _ = await devices.backend.operateSession(
+        id: SessionEventId(UUID().uuidString.lowercased())!, kind: .end, session: sessionId(shown)!)
+    devices.clock.advance(seconds: 1)
+    let recording = try devices.record(shown: shown)
+
+    try devices.transfer()
+    let outcomes = await devices.settle()
+    let notices = devices.deliver(outcomes)
+    // 同じ結果がもう一度届いても（送り直した録音の結果）、二度は知らせない
+    let again = devices.deliver(outcomes)
+
+    #expect(outcomes == [.refused(id: recording.id, reason: .recordedAfterSessionEnded)])
+    #expect(notices == [.recordedAfterSessionEnded])
+    #expect(again.isEmpty)
+    #expect(recordingRefusalMessageOf(notices[0]) == "録音を記入にできませんでした。セッションが終わっていました。")
+    #expect(try await devices.entries().isEmpty)
+    #expect(devices.audioFiles().isEmpty)
+    #expect(devices.watch.recordings().isEmpty)
+}
+
+@Test("録音したあとに iPhone の記録先が替わっていたら、文字にせずに断り、音声のファイルはどちらの端末にも残らない")
+@MainActor
+func recordingForAnotherRecordStoreIsRefusedWithoutTranscribing() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    // ログインした
+    devices.phoneStore = RecordStoreId("account")
+    let transcribed = Mutex(0)
+
+    try devices.transfer()
+    let outcomes = await devices.settle { _ in
+        transcribed.withLock { $0 += 1 }
+        return .text(Sensitive("録音した"))
+    }
+    let notices = devices.deliver(outcomes)
+
+    #expect(outcomes == [.refused(id: recording.id, reason: .recordStoreChanged)])
+    #expect(notices == [.recordStoreChanged])
+    #expect(transcribed.withLock { $0 } == 0)
+    #expect(try await devices.entries().isEmpty)
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("文字にしているあいだに iPhone の記録先が替わったら、書かずに断り、音声のファイルはどちらの端末にも残らない")
+@MainActor
+func recordStoreChangedWhileTranscribing() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+
+    try devices.transfer()
+    let outcomes = await devices.settle { _ in
+        devices.phoneStore = RecordStoreId("account")
+        return .text(Sensitive("録音した"))
+    }
+
+    #expect(outcomes == [.refused(id: recording.id, reason: .recordStoreChanged)])
+    #expect(try await devices.entries().isEmpty)
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("録音したセッションが iPhone のいまの記録先にないときは、記入にせず断る")
+@MainActor
+func recordingForUnknownSessionIsRefused() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recorded = try devices.record(shown: shown)
+    // 録音したときのセッションが記録にない（ログインして取り込み、この端末から消したあとに戻ったなど）
+    let recording = WatchRecording(
+        id: recorded.id, recordedAt: recorded.recordedAt, session: SessionId(UUID().uuidString.lowercased())!,
+        recordStore: recorded.recordStore)
+    try devices.watch.keep(recording)
+
+    try devices.transfer()
+    let outcomes = await devices.settle()
+
+    #expect(outcomes == [.refused(id: recording.id, reason: .sessionNotFound)])
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("言葉を聞き取れなかった録音は記入にせず断り、音声のファイルはどちらの端末にも残らない")
+@MainActor
+func silentRecordingIsRefused() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+
+    try devices.transfer()
+    let outcomes = await devices.settle { _ in .text(Sensitive(" \n")) }
+
+    #expect(outcomes == [.refused(id: recording.id, reason: .nothingHeard)])
+    #expect(try await devices.entries().isEmpty)
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("音声を読めなかった録音は記入にせず断り、文字にし直さずに音声のファイルを消す")
+@MainActor
+func unreadableRecordingIsRefused() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+
+    try devices.transfer()
+    let outcomes = await devices.settle { _ in .unreadable }
+
+    #expect(outcomes == [.refused(id: recording.id, reason: .nothingHeard)])
+    #expect(devices.audioFiles().isEmpty)
+    #expect(devices.phone.recordings().isEmpty)
+}
+
+@Test("iPhone に届かないあいだの録音は Watch に残って数に入り、届いて記入になると数から消える")
+@MainActor
+func recordingKeptUntilPhoneIsReachable() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let first = try devices.record(shown: shown)
+    devices.clock.advance(seconds: 20)
+    let second = try devices.record(shown: shown)
+
+    #expect(devices.watch.recordings().map(\.id) == [first.id, second.id])
+    #expect(devices.watch.toSend().map(\.id) == [first.id, second.id])
+
+    // 届くようになり、iPhone に届いた。文字にして書き終えるまでは、Watch の数に残る（音声は消える）
+    try devices.transfer()
+    #expect(devices.watch.recordings().count == 2)
+    #expect(devices.watch.toSend().isEmpty)
+    #expect(!devices.watch.hasAudio(first.id))
+
+    let outcomes = await devices.settle()
+    _ = devices.deliver(outcomes)
+
+    #expect(outcomes == [.written(id: first.id), .written(id: second.id)])
+    #expect(devices.watch.recordings().isEmpty)
+    #expect(try await devices.entries().map(\.id).sorted { $0.rawValue < $1.rawValue }
+        == [first.id, second.id].sorted { $0.rawValue < $1.rawValue })
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("文字にできなかった録音は iPhone に音声を残し、あとで文字にし直すと記入になって消える")
+@MainActor
+func untranscribedRecordingIsKeptAndRetried() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+
+    try devices.transfer()
+    // 言語のモデルがまだない
+    let first = await devices.settle { _ in .unavailable }
+
+    #expect(first.isEmpty)
+    #expect(devices.phone.hasAudio(recording.id))
+    #expect(devices.watch.recordings().count == 1)
+
+    devices.clock.advance(seconds: 120)
+    let outcomes = await devices.settle()
+    _ = devices.deliver(outcomes)
+
+    #expect(outcomes == [.written(id: recording.id)])
+    #expect(try await devices.entries().map(\.writtenAt) == [recording.recordedAt])
+    #expect(devices.audioFiles().isEmpty)
+    #expect(devices.watch.recordings().isEmpty)
+}
+
+@Test("記録先に届かなかった録音は iPhone に音声を残し、届くようになったら記入にする")
+@MainActor
+func unreachableRecordStoreKeepsRecording() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    let offline = OfflineRecordedWrites(base: devices.backend)
+
+    try devices.transfer()
+    let first = await settleRecordings(
+        in: devices.phone, recordStore: { (offline, devices.phoneStore) }, transcribe: { _ in .text(Sensitive("録音した")) })
+
+    #expect(first.isEmpty)
+    #expect(devices.phone.hasAudio(recording.id))
+
+    let outcomes = await devices.settle()
+
+    #expect(outcomes == [.written(id: recording.id)])
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("同じ録音が送り直されて2回届いても、記入は1件で、Watch には一度も知らせない")
+@MainActor
+func recordingDeliveredTwice() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    // iPhone に届いたことを Watch が確かめる前に、同じ録音をもう一度送った
+    let resent = devices.inbox.appending(path: UUID().uuidString)
+    try FileManager.default.copyItem(at: devices.watch.audioURL(of: recording.id), to: resent)
+
+    try devices.transfer()
+    let first = await devices.settle()
+    try devices.phone.adopt(recording, audio: resent)
+    let second = await devices.settle()
+    let notices = devices.deliver(first + second)
+
+    #expect(first == [.written(id: recording.id)])
+    #expect(second == [.written(id: recording.id)])
+    #expect(notices.isEmpty)
+    #expect(try await devices.entries().count == 1)
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("録音は最後に受け取ったスナップショットがセッション中のときだけ始められ、そのセッションと記録先と、記録先の時刻の見積もりを添える")
+func recordingStartsOnlyInSession() {
+    let session = Session.start(
+        id: SessionId("9b6f6c1e-0d0f-4c5e-9d55-8f0f6b1f2a10")!,
+        startEventId: SessionEventId("1d1e6c3a-6a4b-4f7e-8e0c-2b9a7f3c5d11")!, now: t0, advanceModeChanges: [])
+    let snapshot = SessionSnapshot.session(
+        serverTime: t0, revision: Revision(1)!, session: session, state: session.stateAt(t0))
+    // 記録先の時計は Watch より 2 秒進んでいる
+    let shown = PhoneSnapshot(
+        received: Received(snapshot: snapshot, offset: ClockOffset(serverAheadMs: 2_000)), recordStore: store)
+    let id = newId()
+
+    let recording = WatchRecording.starting(shown: .loaded(shown), deviceNow: t0.adding(milliseconds: 5_000)) { id }
+
+    #expect(
+        recording
+            == WatchRecording(id: id, recordedAt: t0.adding(milliseconds: 7_000), session: session.id, recordStore: store.store))
+    let noSession = PhoneSnapshot(
+        received: Received(snapshot: .noSession(serverTime: t0, revision: Revision(1)!), offset: ClockOffset(serverAheadMs: 0)),
+        recordStore: store)
+    #expect(WatchRecording.starting(shown: .loaded(noSession), deviceNow: t0, newId: newId) == nil)
+    #expect(WatchRecording.starting(shown: .waiting, deviceNow: t0, newId: newId) == nil)
+}
+
+@Test("録音の残り秒は 60 秒から数え、秒の途中は切り上げ、60 秒で 0 になる")
+func recordingRemaining() {
+    #expect(recordingRemainingSeconds(startedAt: t0, deviceNow: t0) == 60)
+    #expect(recordingRemainingSeconds(startedAt: t0, deviceNow: t0.adding(milliseconds: 1)) == 60)
+    #expect(recordingRemainingSeconds(startedAt: t0, deviceNow: t0.adding(milliseconds: 1_000)) == 59)
+    #expect(recordingRemainingSeconds(startedAt: t0, deviceNow: t0.adding(milliseconds: 59_001)) == 1)
+    #expect(recordingRemainingSeconds(startedAt: t0, deviceNow: t0.adding(milliseconds: 60_000)) == 0)
+    #expect(recordingRemainingSeconds(startedAt: t0, deviceNow: t0.adding(milliseconds: 61_000)) == 0)
+}
+
+@Test("録音の結果は送る形にして戻しても同じ")
+func recordingOutcomeCoding() {
+    for outcome in [RecordingOutcome.written(id: newId()), .refused(id: newId(), reason: .recordStoreChanged)] {
+        #expect(WatchLinkCoding.decode(RecordingOutcome.self, from: WatchLinkCoding.encode(outcome)) == outcome)
+    }
+}
+
+/// 録音から来た記入だけを、記録先に届かなかったとして断る記録先
+private struct OfflineRecordedWrites: Backend {
+    let base: DeviceBackend
+
+    func writeRecordedJournalEntry(id: JournalEntryId, body: String, tags: [TagName], recording: Recording) async
+        -> Result<JournalEntry, BackendError>
+    { .failure(.unreachable) }
+
+    func getCurrentSession() async -> Result<SessionSnapshot, BackendError> { await base.getCurrentSession() }
+    func startSession(id: SessionEventId) async -> Result<SessionSnapshot, BackendError> {
+        await base.startSession(id: id)
+    }
+    func operateSession(id: SessionEventId, kind: SessionOperationKind, session: SessionId) async
+        -> Result<SessionSnapshot, BackendError>
+    { await base.operateSession(id: id, kind: kind, session: session) }
+    func writeJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
+        -> Result<JournalEntry, BackendError>
+    { await base.writeJournalEntry(id: id, body: body, tags: tags) }
+    func editJournalEntry(id: JournalEntryId, body: String, tags: [TagName]) async
+        -> Result<JournalEntry, BackendError>
+    { await base.editJournalEntry(id: id, body: body, tags: tags) }
+    func deleteJournalEntry(id: JournalEntryId) async -> Result<DeletedJournalEntry, BackendError> {
+        await base.deleteJournalEntry(id: id)
+    }
+    func getTimeline(before: Instant?) async -> Result<TimelinePage, BackendError> {
+        await base.getTimeline(before: before)
+    }
+    func getTags() async -> Result<TagList, BackendError> { await base.getTags() }
+    func getTagUsage() async -> Result<TagUsageList, BackendError> { await base.getTagUsage() }
+    func deleteTag(name: TagName, deletion: TagDeletion) async -> Result<DeletedTag, BackendError> {
+        await base.deleteTag(name: name, deletion: deletion)
+    }
+    func getStats(period: StatsPeriod, timeZone: TimeZoneName) async -> Result<StatsReport, BackendError> {
+        await base.getStats(period: period, timeZone: timeZone)
+    }
+    func getJournalCalendar(month: JournalMonth, timeZone: TimeZoneName) async
+        -> Result<JournalCalendar, BackendError>
+    { await base.getJournalCalendar(month: month, timeZone: timeZone) }
+    func getEntriesOnDate(date: LocalDate, timeZone: TimeZoneName) async -> Result<EntriesOnDate, BackendError> {
+        await base.getEntriesOnDate(date: date, timeZone: timeZone)
+    }
+    func getEntriesWithTag(tag: TagName, before: Instant?) async -> Result<TaggedEntriesPage, BackendError> {
+        await base.getEntriesWithTag(tag: tag, before: before)
+    }
+    func getAdvanceMode() async -> Result<AdvanceMode, BackendError> { await base.getAdvanceMode() }
+    func changeAdvanceMode(_ mode: AdvanceMode) async -> Result<AdvanceMode, BackendError> {
+        await base.changeAdvanceMode(mode)
+    }
+    func subscribe() async -> AsyncStream<SyncEvent> { await base.subscribe() }
+    func checkSyncConnection() async { await base.checkSyncConnection() }
+    func clockOffset() async -> ClockOffset { await base.clockOffset() }
+}

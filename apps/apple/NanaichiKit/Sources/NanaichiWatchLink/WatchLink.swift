@@ -9,8 +9,8 @@ import NanaichiPresentation
 // iPhone の側の変化（iPhone・Mac・Web での操作）も、スナップショットにして Watch に送る。
 // Watch はスナップショットからドメインの関数でタイマーの状態を計算して出す（ADR 0003）。
 //
-// 頼みごとを足すとき（音声入力の録音、#74）は、`WatchMessage` と `PhoneMessage` に種類を足す。
-// 録音のファイルは WatchConnectivity のファイルの転送で送り、添える情報は `WatchRecording` に書く
+// 頼みごとを足すときは、`WatchMessage` と `PhoneMessage` に種類を足す。
+// 音声入力の録音は頼みにせず、WatchConnectivity のファイルの転送で送る（`Recordings.swift`、#74）
 
 /// Watch から iPhone への頼み。iPhone は `PhoneMessage` で答える。
 ///
