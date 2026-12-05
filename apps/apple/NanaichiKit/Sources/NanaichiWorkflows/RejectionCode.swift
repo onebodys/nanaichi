@@ -10,6 +10,7 @@ extension StartSessionError: WorkflowError {
     public var rejectionCode: ApiErrorCode {
         switch self {
         case .sessionAlreadyInProgress: .sessionAlreadyInProgress
+        case .laterSessionStarted: .anotherSessionInProgress
         case .eventIdConflict: .eventIdConflict
         }
     }

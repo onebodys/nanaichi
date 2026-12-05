@@ -121,6 +121,8 @@ const newStore = () => {
         open = appended;
       }
     },
+    // 開始した順に足すので、最後に足したものがいちばん新しい
+    findLatestSessionId: () => sessions.at(-1)?.id,
     // 時刻の順。同じ時刻なら足した順（SQLite の `ORDER BY changed_at, rowid`）
     loadAdvanceModeChanges: () =>
       advanceModeChanges.toSorted((a, b) => a.at.getTime() - b.at.getTime()),
@@ -226,6 +228,25 @@ describe("セッションの開始", () => {
     const result = startSessionCommand(store)({ id: uuid(2) }, later(1), sessionId);
 
     expect(Result.isFailure(result) && result.error.kind).toBe("SessionAlreadyInProgress");
+  });
+
+  test("開始したセッションを終えて次のセッションを始めたあとに同じ開始を送り直すと失敗し、何も知らせない", () => {
+    const store = startedStore();
+    const ended = operateSessionCommand(store)(
+      { id: uuid(2), kind: "End", session: sessionId },
+      later(1),
+    );
+    expect(Result.isSuccess(ended)).toBe(true);
+    const next = startSessionCommand(store)(
+      { id: uuid(3) },
+      later(2),
+      v.parse(SessionId.schema, uuid(901)),
+    );
+    expect(Result.isSuccess(next)).toBe(true);
+
+    const result = startSessionCommand(store)({ id: uuid(1) }, later(3), sessionId);
+
+    expect(Result.isFailure(result) && result.error.kind).toBe("LaterSessionStarted");
   });
 
   test("入力が不正なら失敗し、何も知らせない", () => {

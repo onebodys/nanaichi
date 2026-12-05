@@ -310,6 +310,16 @@ export const recordsDeps = (draft: Draft): RecordsDeps => {
       return found === undefined ? undefined : sessionOf(records(), found);
     },
 
+    // 同じ時刻なら、あとに並ぶ（あとに記録した）ものを選ぶ
+    findLatestSessionId: () =>
+      sessionRecordsOf(records()).reduce<StoredSession | undefined>(
+        (latest, { session }) =>
+          latest === undefined || startedAtOf(session).getTime() >= startedAtOf(latest).getTime()
+            ? session
+            : latest,
+        undefined,
+      )?.id,
+
     saveStartedSession: (session) => {
       const current = records();
       if (current.open.kind === "Open") {
