@@ -9,20 +9,23 @@ import SwiftUI
 struct NanaichiWatchApp: App {
     @State private var model: WatchModel
     @State private var recordings: RecordingModel
+    @State private var alerts: AlertsModel
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let link = phoneLink()
-        _model = State(initialValue: WatchModel(link: link, clock: systemClock))
+        let alerts = AlertsModel(clock: systemClock)
+        _alerts = State(initialValue: alerts)
+        _model = State(initialValue: WatchModel(link: link, alerts: alerts, clock: systemClock))
         _recordings = State(
             initialValue: RecordingModel(
-                link: link, folder: recordingFolder(), recorder: recorder(), clock: systemClock,
+                link: link, folder: recordingFolder(), recorder: recorder(), alerts: alerts, clock: systemClock,
                 limitSeconds: recordingLimit()))
     }
 
     var body: some Scene {
         WindowGroup {
-            WatchTimerView(model: model, recordings: recordings)
+            WatchTimerView(model: model, recordings: recordings, alerts: alerts)
                 .task { await model.run() }
                 .task { await recordings.run() }
         }

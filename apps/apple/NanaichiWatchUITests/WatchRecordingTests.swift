@@ -131,6 +131,40 @@ final class WatchRecordingTests: XCTestCase {
         waitForUnsettled(record, "value == nil OR value == ''")
     }
 
+    /// 操作の失敗と断られた録音の知らせが重なっても、出している知らせに割り込まず、閉じたあとにもう1つを出す。
+    /// 代わりの iPhone は、始めたセッションを Watch に知らせずにすぐ終え、届いた録音を2秒待ってから書く。Watch は終わった
+    /// セッションを出したまま録音を送り、すぐに一時停止を押す（iPhone が断る）。どちらの知らせが先に出てもよい
+    @MainActor
+    func testOperationErrorAndRefusedRecordingDoNotInterrupt() {
+        let app = launchWatch(
+            phone: "stub",
+            environment: ["NANAICHI_WATCH_PHONE_ENDS_SILENTLY_AFTER": "0", "NANAICHI_WATCH_PHONE_SETTLES_AFTER": "2"])
+        tapWhenEnabled(app.buttons["timer.start"])
+        waitFor(app, "timer.phase", toRead: "集中")
+        app.buttons["watch.record"].tap()
+        let send = app.buttons["recording.send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10), "録音の画面にならない")
+        send.tap()
+        tapWhenEnabled(app.buttons["operation.Pause"])
+
+        let refusedText = "録音を記入にできませんでした。セッションが終わっていました。"
+        let failedLabel = "label BEGINSWITH '操作できませんでした' OR label BEGINSWITH 'Watch の表示が古く'"
+        let refused = app.staticTexts[refusedText]
+        let failed = app.staticTexts.matching(NSPredicate(format: failedLabel)).firstMatch
+        let either = app.staticTexts.matching(NSPredicate(format: "label == %@ OR \(failedLabel)", refusedText)).firstMatch
+        XCTAssertTrue(either.waitForExistence(timeout: 20), "知らせが出ない")
+        let (shown, waiting) = refused.exists ? (refused, failed) : (failed, refused)
+        // 代わりの iPhone が録音を書き終えるまでの2秒を過ぎても、もう1つの知らせは割り込まない
+        XCTAssertFalse(waiting.waitForExistence(timeout: 5), "出している知らせに、もう1つの知らせが割り込んだ")
+        XCTAssertTrue(shown.exists, "出していた知らせが消えた")
+        attachScreenshot(named: "22-操作の失敗と断られた録音が重なった")
+        app.buttons["OK"].tap()
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10), "閉じたあとに、もう1つの知らせが出ない")
+        XCTAssertFalse(shown.exists, "1つ目の知らせが閉じない")
+        app.buttons["OK"].tap()
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 10), "2つ目の知らせを閉じられない")
+    }
+
     /// マイクの使用を断られていたら、録音ボタンを押したときに設定で許可するよう知らせ、録音の画面にしない
     @MainActor
     func testMicrophoneDeniedIsNotified() {

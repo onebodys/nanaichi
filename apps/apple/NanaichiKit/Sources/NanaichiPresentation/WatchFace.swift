@@ -79,3 +79,47 @@ func isWatchOperation(_ kind: SessionOperationKind) -> Bool {
 
 /// Watch が頼んだのに iPhone から答えが返らなかったときの文言
 public let phoneDidNotAnswerMessage = "iPhone に届きませんでした。もう一度お試しください。"
+
+/// Watch に重ねて出す知らせ（操作の失敗・断られた録音・マイクの許可、Issue #74）を、届いた順に1つずつ出す順番。
+///
+/// watchOS は、知らせを閉じ終える前に次の知らせを出そうとすると、次が出ないことがある。そのため、知らせを閉じてから
+/// `intervalMs` のあいだは、待っている知らせがあっても、閉じた直後に届いた知らせでも出さない。出す元が違う知らせ
+/// （操作の失敗と録音の知らせ）も同じ順番に並べ、出している知らせに別の知らせが割り込まないようにする
+public struct WatchAlerts: Hashable, Sendable {
+    /// 出している知らせ
+    public private(set) var shown: String?
+    private var waiting: [String] = []
+    /// 最後に知らせを閉じた Watch の時刻
+    private var closedAt: Instant?
+
+    /// 知らせを閉じてから次の知らせを出すまでの間
+    public static let intervalMs: Int64 = 700
+
+    public init() {}
+
+    /// 知らせが届いた（`now` は Watch の時刻）。出せるならすぐ出し、出せなければ待たせる
+    public mutating func arrive(_ text: String, now: Instant) {
+        waiting.append(text)
+        advance(now: now)
+    }
+
+    /// 出している知らせを閉じた
+    public mutating func dismiss(now: Instant) {
+        guard shown != nil else { return }
+        shown = nil
+        closedAt = now
+    }
+
+    /// 出せるようになっていれば、待っている次の知らせを出す
+    public mutating func advance(now: Instant) {
+        guard shown == nil, !waiting.isEmpty, nextAdvance(now: now) == nil else { return }
+        shown = waiting.removeFirst()
+    }
+
+    /// 待っている知らせを出せるようになる時刻。待っている知らせがない・もう出せる・ほかの知らせを出しているなら nil
+    public func nextAdvance(now: Instant) -> Instant? {
+        guard shown == nil, !waiting.isEmpty, let closedAt else { return nil }
+        let at = closedAt.adding(milliseconds: Self.intervalMs)
+        return at > now ? at : nil
+    }
+}

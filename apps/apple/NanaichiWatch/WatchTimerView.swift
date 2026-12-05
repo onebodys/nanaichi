@@ -9,6 +9,7 @@ import SwiftUI
 struct WatchTimerView: View {
     let model: WatchModel
     let recordings: RecordingModel
+    let alerts: AlertsModel
 
     var body: some View {
         Group {
@@ -17,12 +18,10 @@ struct WatchTimerView: View {
             case .idle, .preparing: timer
             }
         }
-        // 断られた録音とマイクの許可の知らせは、1つずつ重ねて出す。操作の失敗を出しているあいだは、閉じてから出す
+        // 操作の失敗・断られた録音・マイクの許可の知らせは、長いことがあり画面に並べると収まらないので、1つずつ重ねて出す
         .alert(
-            recordings.notice ?? "",
-            isPresented: Binding(
-                get: { recordings.notice != nil && model.errorMessage == nil },
-                set: { if !$0 { recordings.dismissNotice() } })
+            alerts.shown ?? "",
+            isPresented: Binding(get: { alerts.shown != nil }, set: { if !$0 { alerts.dismiss() } })
         ) {
             Button("OK", role: .cancel) {}
         }
@@ -80,13 +79,6 @@ struct WatchTimerView: View {
                 }
             }
         #endif
-        // 失敗の文言は長いことがあり、画面に並べると収まらないので、重ねて出す
-        .alert(
-            model.errorMessage ?? "",
-            isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.dismissError() } })
-        ) {
-            Button("OK", role: .cancel) {}
-        }
     }
 }
 

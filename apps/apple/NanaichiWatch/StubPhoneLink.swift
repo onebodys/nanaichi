@@ -26,6 +26,8 @@
     ///   届くようになるか。届かないあいだの録音が録音ボタンの数に入り、届いたあとに記入になって消えるのを見る（Issue #74）
     /// - `NANAICHI_WATCH_PHONE_ENDS_SILENTLY_AFTER`: 開始したセッション（Watch でも iPhone の代わりの側でも）を、何秒後に
     ///   Watch に知らせずに iPhone の側で終えるか。Watch が古い表示のまま録音し、セッションが終わっていたと断られるのを見る（Issue #74）
+    /// - `NANAICHI_WATCH_PHONE_SETTLES_AFTER`: 届いた録音を、何秒待ってから記録先に書くか。操作の失敗と断られた録音の
+    ///   知らせが重なるのを見る（Issue #74）
     /// - `NANAICHI_WATCH_PHONE_HEARS_ONLY_FIRST`: 最初の録音だけを文字にし、あとの録音は言葉がなかったことにする。
     ///   断られた知らせが2つ続けて出るのを、違う文言で見分ける（Issue #74）
     ///
@@ -36,6 +38,7 @@
         private let reachableAfterRecording: Mutex<Duration?>
         private let endsSilentlyAfter: Duration?
         private let hearsOnlyFirst: Bool
+        private let settlesAfter: Duration?
         /// 最初に文字にした録音のファイル名
         private let firstHeard = Mutex<String?>(nil)
         private let recordings = AsyncStream<RecordingLinkEvent>.makeStream()
@@ -65,6 +68,7 @@
                 .seconds($0)
             }
             hearsOnlyFirst = environment["NANAICHI_WATCH_PHONE_HEARS_ONLY_FIRST"] != nil
+            settlesAfter = environment["NANAICHI_WATCH_PHONE_SETTLES_AFTER"].flatMap(Double.init).map { .seconds($0) }
             let startedAgo = StartedAgoClock(
                 behindMs: environment["NANAICHI_WATCH_PHONE_STARTED_AGO"].flatMap(Double.init).map { Int64($0 * 1000) } ?? 0,
                 clock: clock)
@@ -144,7 +148,8 @@
                 (try? phoneFolder.adopt(recording, audio: arrived)) != nil
             else { return }
             try? FileManager.default.removeItem(at: arrived)
-            Task { @MainActor [self, backend, recordStore, phoneFolder, recordings] in
+            Task { @MainActor [self, backend, recordStore, phoneFolder, recordings, settlesAfter] in
+                if let settlesAfter { try? await Task.sleep(for: settlesAfter) }
                 await settleRecordings(
                     in: phoneFolder, recordStore: { (backend, recordStore.store) },
                     transcribe: { self.transcribe($0) },

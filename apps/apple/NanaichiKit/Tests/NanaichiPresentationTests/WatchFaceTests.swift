@@ -102,3 +102,52 @@ func watchOnlyEndsWhenIdleOrAwaiting() throws {
     let awaiting = WatchFace.of(viewOf(started(mode: manualToJournal), at: minutes(7, 30)), reach: .reachable, pending: false)
     #expect(watchOperationsOf(awaiting) == [.end])
 }
+
+private let alertsT0 = Instant(iso8601: "2026-11-02T09:00:00.000Z")!
+
+private func at(_ milliseconds: Int64) -> Instant { alertsT0.adding(milliseconds: milliseconds) }
+
+@Test("Watch の知らせは届いた順に1つずつ出し、出している知らせに次の知らせが割り込まない")
+func watchAlertsShowOneAtATime() {
+    var alerts = WatchAlerts()
+
+    alerts.arrive("操作の失敗", now: at(0))
+    alerts.arrive("断られた録音", now: at(100))
+
+    #expect(alerts.shown == "操作の失敗")
+    alerts.dismiss(now: at(1_000))
+    #expect(alerts.shown == nil)
+    #expect(alerts.nextAdvance(now: at(1_000)) == at(1_700))
+    alerts.advance(now: at(1_699))
+    #expect(alerts.shown == nil)
+    alerts.advance(now: at(1_700))
+    #expect(alerts.shown == "断られた録音")
+}
+
+@Test("知らせを閉じた直後に届いた知らせも、閉じてから間をおいて出す。間をおいたあとに届いた知らせはすぐ出す")
+func watchAlertsWaitAfterDismissEvenWhenNothingWaits() {
+    var alerts = WatchAlerts()
+    alerts.arrive("1つ目", now: at(0))
+    alerts.dismiss(now: at(500))
+
+    alerts.arrive("閉じた直後", now: at(600))
+
+    #expect(alerts.shown == nil)
+    #expect(alerts.nextAdvance(now: at(600)) == at(1_200))
+    alerts.advance(now: at(1_200))
+    #expect(alerts.shown == "閉じた直後")
+
+    alerts.dismiss(now: at(2_000))
+    alerts.arrive("間をおいたあと", now: at(2_700))
+    #expect(alerts.shown == "間をおいたあと")
+}
+
+@Test("知らせを出していないのに閉じても、次の知らせを待たせない")
+func watchAlertsIgnoreDismissWithoutShown() {
+    var alerts = WatchAlerts()
+    alerts.dismiss(now: at(0))
+
+    alerts.arrive("知らせ", now: at(100))
+
+    #expect(alerts.shown == "知らせ")
+}

@@ -565,6 +565,45 @@ func rejectionsAreSettledOrKept() async throws {
     #expect(devices.audioFiles().isEmpty)
 }
 
+@Test("ログインが切れた（401）録音は残してあとで書き直し、許可リストから外れた（403）録音は記録先が替わらないので残さずに断る")
+@MainActor
+func signedOutIsKeptButEmailNotAllowedIsRefused() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    try devices.transfer()
+
+    let signedOut = await devices.settle(
+        using: RejectingRecordedWrites(base: devices.backend, error: .rejected(.unauthenticated)))
+    #expect(signedOut.isEmpty)
+    #expect(devices.phone.hasAudio(recording.id))
+
+    let notAllowed = await devices.settle(
+        using: RejectingRecordedWrites(base: devices.backend, error: .rejected(.emailNotAllowed)))
+    _ = devices.deliver(notAllowed)
+
+    #expect(notAllowed == [.refused(id: recording.id, reason: .notWritable)])
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("音声のない録音だけを消し、音声と添える情報がそろった録音は消さない")
+func removeIfAudioMissing() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "recording-missing-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = RecordingFolder(directory: root)
+    let session = SessionId(UUID().uuidString.lowercased())!
+    let complete = WatchRecording(id: newId(), recordedAt: t0, session: session, recordStore: store.store)
+    let infoOnly = WatchRecording(id: newId(), recordedAt: t0, session: session, recordStore: store.store)
+    try folder.prepare()
+    try Data("音声".utf8).write(to: folder.audioURL(of: complete.id))
+    try folder.keep(complete)
+    try folder.keep(infoOnly)
+
+    #expect(!folder.removeIfAudioMissing(complete.id))
+    #expect(folder.removeIfAudioMissing(infoOnly.id))
+    #expect(folder.recordings() == [complete])
+}
+
 @Test("録音のフォルダはバックアップから外す")
 @MainActor
 func recordingFolderIsExcludedFromBackup() throws {

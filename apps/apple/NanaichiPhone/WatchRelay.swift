@@ -53,14 +53,15 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
     }
 
     /// Watch に録音の結果を返せるか。返せないうちに書くと、Watch が録音を消せなくなる
-    var canTellRecordingOutcome: Bool { session?.activationState == .activated }
+    var canTellRecordingOutcome: Bool {
+        guard let session else { return false }
+        return session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
+    }
 
     /// 録音の結果を Watch に返し、返せたら true。Watch に届かないあいだは OS が預かり、Watch のアプリが次に動いたときに届く。
     /// WatchConnectivity が動いていない・ペアの Watch がない・Watch にアプリがないときは返せない（呼ぶ側は録音を消さずに残す）
     func tell(_ outcome: RecordingOutcome) -> Bool {
-        guard let session, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else {
-            return false
-        }
+        guard canTellRecordingOutcome, let session else { return false }
         session.transferUserInfo([WatchLinkCoding.recordingOutcomeKey: WatchLinkCoding.encode(outcome)])
         return true
     }
@@ -151,8 +152,12 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
     }
 
     /// Watch にアプリが入った・ペアの Watch が替わった
+    /// Watch にアプリが入った・ペアの Watch が替わった。結果を返せるようになったかもしれないので、残っている録音も書き直す
     func sessionWatchStateDidChange(_ session: WCSession) {
-        Task { @MainActor in deliverLatest(sendingNow: false) }
+        Task { @MainActor [recordings] in
+            deliverLatest(sendingNow: false)
+            recordings?.waiting()
+        }
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}

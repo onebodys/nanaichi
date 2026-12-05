@@ -168,6 +168,16 @@ public struct RecordingFolder: Sendable {
         lock.run { removeFiles(of: id) }
     }
 
+    /// 録音 `id` の音声がなければ添える情報を消して true。確かめるのと消すのを1つの読み書きにする
+    /// （あいだに同じ録音が届いて置き直されたら、それは消さない）
+    public func removeIfAudioMissing(_ id: JournalEntryId) -> Bool {
+        lock.run {
+            guard !exists(audioURL(of: id)) else { return false }
+            removeFiles(of: id)
+            return true
+        }
+    }
+
     /// 音声と添える情報がそろっていない録音（録音中・置く途中・消す途中にアプリが止められた）を消す。
     /// アプリを起動したときの、録音し始める前（Watch）・録音を受け取り始める前（iPhone）に呼ぶ
     public func removeIncomplete() {
@@ -278,10 +288,7 @@ public func settleRecordings(
 ) async -> [SettledRecording] {
     var settled: [SettledRecording] = []
     for recording in folder.recordings() {
-        guard folder.hasAudio(recording.id) else {
-            folder.remove(recording.id)
-            continue
-        }
+        guard !folder.removeIfAudioMissing(recording.id) else { continue }
         guard let outcome = await settle(recording, in: folder, recordStore: recordStore, transcribe: transcribe) else {
             continue
         }
@@ -332,10 +339,11 @@ private func outcomeOf(_ code: ApiErrorCode, recording id: JournalEntryId) -> Re
     // 前に記入にした録音を Watch が送り直し、そのあいだに記入が削除された。記入にしたことに変わりはなく、
     // 削除した記入と同じ ID では書けない（ADR 0010）ので、やり直さない
     case .journalEntryNotFound: .written(id: id)
-    // ログインが切れた・許可リストから外れた（記録先がこの端末に替わり、次は記録先が替わったと断る）、短い時間に多すぎた
-    case .unauthenticated, .emailNotAllowed, .rateLimited: nil
-    // 録音から来た記入には起きないはずのもの。やり直しても変わらないので、残さずに断る
-    case .invalidRequest, .sessionAlreadyInProgress, .noSessionInProgress, .anotherSessionInProgress, .operationRejected,
+    // ログインが切れた（記録先がこの端末に替わり、次は記録先が替わったと断る）、短い時間に多すぎた
+    case .unauthenticated, .rateLimited: nil
+    // 許可リストから外れた（ログインは切れず記録先も替わらないので、やり直しても変わらない）と、
+    // 録音から来た記入には起きないはずのもの。残さずに断る
+    case .emailNotAllowed, .invalidRequest, .sessionAlreadyInProgress, .noSessionInProgress, .anotherSessionInProgress, .operationRejected,
         .eventIdConflict, .tagLimitExceeded, .tagNotFound, .taskNotFound, .websocketUpgradeRequired, .crossOriginRejected,
         .invalidGrant:
         .refused(id: id, reason: .notWritable)

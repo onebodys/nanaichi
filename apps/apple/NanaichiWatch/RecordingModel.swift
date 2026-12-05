@@ -26,8 +26,6 @@ final class RecordingModel {
     private(set) var remainingSeconds: Int
     /// iPhone で記入になっていない録音の数
     private(set) var unsettled = 0
-    /// 出している知らせ（断られた録音・マイクの許可）。1つずつ出す
-    private(set) var notice: String?
 
     @ObservationIgnored private let link: any PhoneLink
     @ObservationIgnored private let folder: RecordingFolder
@@ -35,25 +33,23 @@ final class RecordingModel {
     @ObservationIgnored private let clock: @Sendable () -> Instant
     @ObservationIgnored private let limitSeconds: Int
     @ObservationIgnored private var ticking: Task<Void, Never>?
-    /// 出すのを待っている知らせ
-    @ObservationIgnored private var waitingNotices: [String] = []
-    /// 閉じた知らせのあと、次の知らせを出すまで待っている
-    @ObservationIgnored private var betweenNotices = false
+    /// 断られた録音・マイクの許可の知らせを出す先（操作の失敗と同じ順番に並べる）
+    @ObservationIgnored private let alerts: AlertsModel
 
     /// 刻みの間隔。残り秒は秒単位なので、秒の変わり目から遅れても 1/4 秒まで
     private static let tick = Duration.milliseconds(250)
     /// 送れなかった録音を送り直すまでの待ち
     private static let resendAfter = Duration.seconds(30)
-    /// 知らせを閉じてから次の知らせを出すまでの間。閉じ終える前に出すと、次の知らせが出ないことがある
-    private static let noticeInterval = Duration.milliseconds(700)
 
     init(
-        link: any PhoneLink, folder: RecordingFolder, recorder: any Recorder, clock: @escaping @Sendable () -> Instant,
+        link: any PhoneLink, folder: RecordingFolder, recorder: any Recorder, alerts: AlertsModel,
+        clock: @escaping @Sendable () -> Instant,
         limitSeconds: Int = recordingLimitSeconds
     ) {
         self.link = link
         self.folder = folder
         self.recorder = recorder
+        self.alerts = alerts
         self.clock = clock
         self.limitSeconds = limitSeconds
         remainingSeconds = limitSeconds
@@ -159,21 +155,8 @@ final class RecordingModel {
         }
     }
 
-    /// 知らせを出す。出している知らせがあれば、閉じたあとに出す
     private func announce(_ text: String) {
-        if notice == nil, !betweenNotices { notice = text } else { waitingNotices.append(text) }
-    }
-
-    /// 出している知らせを読んだ。待っている知らせがあれば、閉じ終えるのを待ってから出す
-    func dismissNotice() {
-        notice = nil
-        guard !waitingNotices.isEmpty, !betweenNotices else { return }
-        betweenNotices = true
-        Task {
-            try? await Task.sleep(for: Self.noticeInterval)
-            betweenNotices = false
-            if notice == nil, !waitingNotices.isEmpty { notice = waitingNotices.removeFirst() }
-        }
+        alerts.arrive(text)
     }
 }
 
