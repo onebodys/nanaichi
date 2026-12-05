@@ -4,11 +4,30 @@ import SwiftUI
 
 /// Watch の画面（ADR 0031）。いちばん小さい Apple Watch SE 3（40mm）でスクロールせずに収まるよう、
 /// フェーズと残り時間と何セット目かと、文言のない操作のボタンだけを置く（Issue #122）。
-/// 要素の識別子は iPhone の画面とそろえる（XCUITest が同じ名前で読む）
+/// 要素の識別子は iPhone の画面とそろえる（XCUITest が同じ名前で読む）。
+/// セッション中は操作のボタンに録音ボタンを並べ、録音しているあいだは録音の画面に替える（Issue #74）
 struct WatchTimerView: View {
     let model: WatchModel
+    let recordings: RecordingModel
+    let alerts: AlertsModel
 
     var body: some View {
+        Group {
+            switch recordings.state {
+            case .recording: RecordingScreen(model: recordings)
+            case .idle, .preparing: timer
+            }
+        }
+        // 操作の失敗・断られた録音・マイクの許可の知らせは、長いことがあり画面に並べると収まらないので、1つずつ重ねて出す
+        .alert(
+            alerts.shown ?? "",
+            isPresented: Binding(get: { alerts.shown != nil }, set: { if !$0 { alerts.dismiss() } })
+        ) {
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder private var timer: some View {
         let face = model.face
         VStack(spacing: 2) {
             switch face.screen {
@@ -42,6 +61,10 @@ struct WatchTimerView: View {
                             isEnabled: control.isEnabled, identifier: "operation.\(button.kind.rawValue)"
                         ) { model.operate(button.kind) }
                     }
+                    // 録音は iPhone に届かないあいだもできる（ADR 0031）ので、操作のボタンを押せないときも押せる
+                    RecordButton(unsettled: recordings.unsettled, inJournalPhase: isJournalPhase(state)) {
+                        recordings.start { model.loading }
+                    }
                 }
             }
         }
@@ -56,13 +79,13 @@ struct WatchTimerView: View {
                 }
             }
         #endif
-        // 失敗の文言は長いことがあり、画面に並べると収まらないので、重ねて出す
-        .alert(
-            model.errorMessage ?? "",
-            isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.dismissError() } })
-        ) {
-            Button("OK", role: .cancel) {}
-        }
+    }
+}
+
+private func isJournalPhase(_ state: UnendedTimerState) -> Bool {
+    switch state {
+    case .journal: true
+    case .idle, .focus, .breakTime, .awaitingAdvance: false
     }
 }
 

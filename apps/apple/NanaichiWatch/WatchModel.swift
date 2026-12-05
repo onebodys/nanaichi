@@ -23,11 +23,11 @@ final class WatchModel {
     private(set) var pending = false
     /// iPhone に届くようになってから、今の様子を確かめ終えていない
     private(set) var syncing = false
-    /// 直前の操作の失敗
-    private(set) var errorMessage: String?
     let vibrator: PhaseChangeVibrator
 
     @ObservationIgnored private let link: any PhoneLink
+    /// 操作の失敗を出す先（録音の知らせと同じ順番に並べる）
+    @ObservationIgnored private let alerts: AlertsModel
     @ObservationIgnored private let clock: @Sendable () -> Instant
     /// アプリが前にいる（画面に出ている）
     @ObservationIgnored private var active = false
@@ -42,8 +42,9 @@ final class WatchModel {
     /// 刻みの間隔。表示は秒単位なので、秒の変わり目から遅れても 1/4 秒まで
     private static let tick = Duration.milliseconds(250)
 
-    init(link: any PhoneLink, clock: @escaping @Sendable () -> Instant) {
+    init(link: any PhoneLink, alerts: AlertsModel, clock: @escaping @Sendable () -> Instant) {
         self.link = link
+        self.alerts = alerts
         self.clock = clock
         vibrator = PhaseChangeVibrator(link: link, clock: clock)
         deviceNow = clock()
@@ -107,7 +108,6 @@ final class WatchModel {
             let request = WatchRequest.of(command, shown: shown, unanswered: unanswered, newEventId: newEventId)
         else { return }
         pending = true
-        errorMessage = nil
         Task {
             switch await link.ask(request.message) {
             case .snapshot(let snapshot)?:
@@ -115,14 +115,14 @@ final class WatchModel {
                 apply(snapshot)
             case .refused(let refusal)?:
                 unanswered = nil
-                errorMessage = refusal
+                alerts.arrive(refusal)
                 // iPhone の様子が、Watch の思っているものと違ったのかもしれない（自動終了した・ほかの端末で操作したなど）
                 await askCurrent()
             case nil:
                 // 届いて記録されたのに、答えだけが返らなかったのかもしれない。今の様子を確かめ、
                 // 変わっていなければ（記録されていなければ）押し直したときに同じ ID で送り直す
                 unanswered = request
-                errorMessage = phoneDidNotAnswerMessage
+                alerts.arrive(phoneDidNotAnswerMessage)
                 if reach == .reachable { await askCurrent() }
             // 受け取っただけの答えは、記録先に通さない頼み（振動で知らせる範囲）にしか返らない
             case .accepted?:
@@ -162,8 +162,6 @@ final class WatchModel {
         return true
     }
 
-    /// 直前の操作の失敗を読んだ
-    func dismissError() { errorMessage = nil }
 
     private func handle(_ message: PhoneMessage) {
         switch message {

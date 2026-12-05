@@ -28,6 +28,8 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
     private var vibrationChanged: @MainActor () async -> Void = {}
     /// Watch に答えるスナップショットを、答える前に iPhone の画面に反映し、通知の予約し直しが終わるまで待つ。`activate` で1回だけ決める
     private var snapshotAnswered: @MainActor (PhoneSnapshot) async -> Void = { _ in }
+    /// Watch から届いた録音を置くフォルダと、文字にして書く録音があるときに呼ぶもの（Issue #74）。`receiveRecordings` で1回だけ決める
+    private var recordings: (folder: RecordingFolder, waiting: @MainActor () -> Void)?
 
     /// Watch とつなぎ始める。`recordStore` はいまの記録先とその印で、ログイン・ログアウトで替わるので、頼みが届くたびに読む。
     /// `vibrationChanged` は、Watch が振動で知らせる範囲が替わったときに、通知を予約し直して終わるまで待つ。
@@ -42,6 +44,26 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
         self.snapshotAnswered = snapshotAnswered
         session?.delegate = self
         session?.activate()
+    }
+
+    /// Watch から届いた録音を `folder` に置き、文字にして書く録音があるときに `waiting` を呼ぶ（Issue #74）。`activate` の前に呼ぶ。
+    /// Watch とつながったときにも呼ぶ（前に置いた録音を、文字にし直す）
+    func receiveRecordings(into folder: RecordingFolder, waiting: @escaping @MainActor () -> Void) {
+        recordings = (folder, waiting)
+    }
+
+    /// Watch に録音の結果を返せるか。返せないうちに書くと、Watch が録音を消せなくなる
+    var canTellRecordingOutcome: Bool {
+        guard let session else { return false }
+        return session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
+    }
+
+    /// 録音の結果を Watch に返し、返せたら true。Watch に届かないあいだは OS が預かり、Watch のアプリが次に動いたときに届く。
+    /// WatchConnectivity が動いていない・ペアの Watch がない・Watch にアプリがないときは返せない（呼ぶ側は録音を消さずに残す）
+    func tell(_ outcome: RecordingOutcome) -> Bool {
+        guard canTellRecordingOutcome, let session else { return false }
+        session.transferUserInfo([WatchLinkCoding.recordingOutcomeKey: WatchLinkCoding.encode(outcome)])
+        return true
     }
 
     /// 手元のスナップショットが替わった。Watch がいま届かなくても、届くようになったときに最新のものが渡るよう置いておき、
@@ -107,12 +129,35 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: (any Error)?)
     {
-        Task { @MainActor in deliverLatest(sendingNow: false) }
+        Task { @MainActor [recordings] in
+            deliverLatest(sendingNow: false)
+            recordings?.waiting()
+        }
+    }
+
+    /// Watch に届くようになった。前に文字にできなかった録音を書き直す（Watch はこのとき、結果が届いていない録音を送り直す）
+    func sessionReachabilityDidChange(_ session: WCSession) {
+        guard session.isReachable else { return }
+        Task { @MainActor [recordings] in recordings?.waiting() }
+    }
+
+    /// Watch から録音が届いた。WatchConnectivity はこの関数から戻るとファイルを消すので、その前にフォルダへ移す。
+    /// 移せなかったら何もしない（Watch は結果が届くまで音声を残し、つながり直したときに送り直す）
+    func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        guard let recordings, let data = file.metadata?[WatchLinkCoding.recordingKey] as? Data,
+            let recording = WatchLinkCoding.decode(WatchRecording.self, from: data),
+            (try? recordings.folder.adopt(recording, audio: file.fileURL)) != nil
+        else { return }
+        Task { @MainActor in recordings.waiting() }
     }
 
     /// Watch にアプリが入った・ペアの Watch が替わった
+    /// Watch にアプリが入った・ペアの Watch が替わった。結果を返せるようになったかもしれないので、残っている録音も書き直す
     func sessionWatchStateDidChange(_ session: WCSession) {
-        Task { @MainActor in deliverLatest(sendingNow: false) }
+        Task { @MainActor [recordings] in
+            deliverLatest(sendingNow: false)
+            recordings?.waiting()
+        }
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}

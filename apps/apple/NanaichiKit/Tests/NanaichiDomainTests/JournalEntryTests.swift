@@ -127,3 +127,13 @@ func invalidBodyIsRejectedWithoutLeaking() throws {
         #"{"id":"00000000-0000-4000-8000-000000000901","sessionId":"00000000-0000-4000-8000-000000000000","body":"   ","tags":[],"writtenAt":"2026-10-17T00:03:00.000Z","updatedAt":"2026-10-17T00:03:00.000Z","writtenDuring":{"kind":"Break","round":2}}"#
     #expect(throws: DecodingError.self) { try JSONDecoder().decode(JournalEntry.self, from: Data(json.utf8)) }
 }
+
+@Test("録音を文字にした本文は、長すぎれば文字の途中で切らずに上限で切り、空白（U+FEFF を含む）だけなら本文にしない")
+func truncatingBody() throws {
+    #expect(JournalEntryBody.truncating("\u{FEFF} \n") == nil)
+    #expect(JournalEntryBody.truncating("  録音した ")?.unwrap() == "録音した")
+    let long = String(repeating: "あ", count: 9_999) + "😀"
+    #expect(try #require(JournalEntryBody.truncating(long)).unwrap() == String(repeating: "あ", count: 9_999))
+    let exact = String(repeating: "a", count: 10_000)
+    #expect(JournalEntryBody.truncating(exact)?.unwrap() == exact)
+}

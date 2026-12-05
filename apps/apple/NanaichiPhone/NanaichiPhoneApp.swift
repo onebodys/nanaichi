@@ -33,6 +33,8 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
     private let device: DeviceBackend
     /// Watch とのつなぎ。Watch の頼みは、そのときの記録先に通す
     private let watch: WatchRelay
+    /// Watch から届いた録音を文字にして、そのときの記録先に書く（Issue #74）
+    private let recordings: WatchRecordingIntake
 
     override init() {
         let launch = LaunchConfiguration.current()
@@ -74,6 +76,14 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
             return PhoneServices(backend: backend, timer: timer, recordStore: recordStore)
         }
         recordStoreTags.launched()
+        let recordings = WatchRecordingIntake(
+            folder: RecordingFolder(directory: URL.applicationSupportDirectory.appending(path: "WatchRecordings")),
+            relay: watch, model: model)
+        self.recordings = recordings
+        watch.receiveRecordings(into: recordings.folder) { recordings.settle() }
+        // 記録先が替わったら前の記録先の録音を断り、オンラインに戻ったら届かなかった録音を書き直す
+        model.recordStoreOpened = { recordings.settle() }
+        model.cameOnline = { recordings.settle() }
         // Watch の頼みは、そのときの記録先に通す（ログイン・ログアウトで替わる）
         watch.activate(
             recordStore: { [model] in (model.services.backend, model.services.recordStore) },
@@ -114,6 +124,8 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
             }
         case .active:
             model.services.timer.takeBackAlerts()
+            // 前に文字にできなかった・記録先に届かなかった録音を書き直す
+            recordings.settle()
             // 裏にいる間に同期の接続が切れていることがある
             Task { [model] in await model.checkSyncConnection() }
         case .inactive:

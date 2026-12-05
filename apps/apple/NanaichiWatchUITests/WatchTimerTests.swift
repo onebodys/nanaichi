@@ -18,91 +18,15 @@ final class WatchTimerTests: XCTestCase {
         phone: String, startsAfter: Double? = nil, startedAgo: Double? = nil, manualAdvance: String? = nil,
         losesAnswers: Int? = nil, currentDelay: Double? = nil, losesCurrent: Int? = nil, showsVibrations: Bool = false
     ) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchEnvironment = ["NANAICHI_WATCH_PHONE": phone]
-        if let startsAfter { app.launchEnvironment["NANAICHI_WATCH_PHONE_STARTS_AFTER"] = String(startsAfter) }
-        if let startedAgo { app.launchEnvironment["NANAICHI_WATCH_PHONE_STARTED_AGO"] = String(startedAgo) }
-        if let manualAdvance { app.launchEnvironment["NANAICHI_MANUAL_ADVANCE"] = manualAdvance }
-        if let losesAnswers { app.launchEnvironment["NANAICHI_WATCH_PHONE_LOSES_ANSWERS"] = String(losesAnswers) }
-        if let currentDelay { app.launchEnvironment["NANAICHI_WATCH_PHONE_CURRENT_DELAY"] = String(currentDelay) }
-        if let losesCurrent { app.launchEnvironment["NANAICHI_WATCH_PHONE_LOSES_CURRENT"] = String(losesCurrent) }
-        if showsVibrations { app.launchEnvironment["NANAICHI_WATCH_SHOW_VIBRATIONS"] = "1" }
-        app.launch()
-        // iPhone の代わりのスナップショットが届くと、開始のボタンかフェーズが出る（読み込み中でなくなる）。CI のシミュレーターでは、
-        // 起動してからここまでに 10 秒を超えることがある
-        let start = app.buttons["timer.start"]
-        let phase = app.staticTexts["timer.phase"]
-        let deadline = Date().addingTimeInterval(30)
-        while !start.exists, !phase.exists, Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        XCTAssertTrue(start.exists || phase.exists, "起動してから iPhone の代わりの様子が届かない")
-        return app
-    }
-
-    /// 識別子 `identifier` の文字が `label` になるまで待つ
-    @MainActor
-    private func waitFor(
-        _ app: XCUIApplication, _ identifier: String, toRead label: String, timeout: TimeInterval = 10,
-        file: StaticString = #filePath, line: UInt = #line
-    ) {
-        let element = app.staticTexts.matching(
-            NSPredicate(format: "identifier == %@ AND (label == %@ OR value == %@)", identifier, label, label)
-        ).firstMatch
-        XCTAssertTrue(
-            element.waitForExistence(timeout: timeout), "\(identifier) が「\(label)」にならない", file: file, line: line)
-    }
-
-    /// スクロールする場所がなく、文字・記号・ボタンがどれも大きさを持って画面の中に収まり、互いに重ならない。
-    /// 撮った画面を `name` で残す
-    @MainActor
-    private func assertFitsOnScreen(
-        _ app: XCUIApplication, screenshot name: String, file: StaticString = #filePath, line: UInt = #line
-    ) {
-        XCTAssertEqual(app.scrollViews.count, 0, "スクロールする場所がある", file: file, line: line)
-        let screen = app.windows.firstMatch.frame
-        let elements = [app.staticTexts, app.images, app.buttons].flatMap(\.allElementsBoundByIndex).filter(\.exists)
-        for element in elements {
-            XCTAssertFalse(
-                element.frame.isEmpty, "\(element.identifier)（\(element.label)）に大きさがない", file: file, line: line)
-            XCTAssertTrue(
-                screen.contains(element.frame),
-                "\(element.identifier)（\(element.label)）が画面 \(screen) からはみ出す: \(element.frame)",
-                file: file, line: line)
-        }
-        for (index, element) in elements.enumerated() {
-            for other in elements[(index + 1)...] {
-                let overlap = element.frame.intersection(other.frame)
-                XCTAssertFalse(
-                    overlap.width > 0.5 && overlap.height > 0.5,
-                    "\(element.identifier)（\(element.label)）と \(other.identifier)（\(other.label)）が重なる",
-                    file: file, line: line)
-            }
-        }
-        attachScreenshot(named: name)
-    }
-
-    /// ボタンが押せるようになるまで待つ。Watch は iPhone に届いて今の様子を確かめ終えるまで、ボタンを押せなくする
-    @MainActor
-    private func waitUntilEnabled(_ button: XCUIElement) {
-        wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: button)], timeout: 20)
-    }
-
-    /// ボタンが押せるようになるまで待って押す
-    @MainActor
-    private func tapWhenEnabled(_ button: XCUIElement) {
-        waitUntilEnabled(button)
-        button.tap()
-    }
-
-    /// 文言のない操作のボタンで、VoiceOver が GLOSSARY の用語を読む
-    @MainActor
-    private func assertIconButton(
-        _ button: XCUIElement, reads term: String, file: StaticString = #filePath, line: UInt = #line
-    ) {
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "「\(term)」のボタンがない", file: file, line: line)
-        XCTAssertEqual(button.label, term, file: file, line: line)
-        XCTAssertEqual(button.staticTexts.count, 0, "「\(term)」のボタンに文言が出ている", file: file, line: line)
+        var environment: [String: String] = [:]
+        if let startsAfter { environment["NANAICHI_WATCH_PHONE_STARTS_AFTER"] = String(startsAfter) }
+        if let startedAgo { environment["NANAICHI_WATCH_PHONE_STARTED_AGO"] = String(startedAgo) }
+        if let manualAdvance { environment["NANAICHI_MANUAL_ADVANCE"] = manualAdvance }
+        if let losesAnswers { environment["NANAICHI_WATCH_PHONE_LOSES_ANSWERS"] = String(losesAnswers) }
+        if let currentDelay { environment["NANAICHI_WATCH_PHONE_CURRENT_DELAY"] = String(currentDelay) }
+        if let losesCurrent { environment["NANAICHI_WATCH_PHONE_LOSES_CURRENT"] = String(losesCurrent) }
+        if showsVibrations { environment["NANAICHI_WATCH_SHOW_VIBRATIONS"] = "1" }
+        return launchWatch(phone: phone, environment: environment)
     }
 
     /// Watch で開始・一時停止・再開・中断・終了すると、iPhone の記録先でその操作をしたのと同じ様子になる
@@ -124,6 +48,7 @@ final class WatchTimerTests: XCTestCase {
         assertIconButton(app.buttons["operation.Pause"], reads: "一時停止")
         assertIconButton(app.buttons["operation.Abort"], reads: "中断")
         assertIconButton(app.buttons["operation.End"], reads: "終了")
+        assertIconButton(app.buttons["watch.record"], reads: "録音")
         assertFitsOnScreen(app, screenshot: "02-集中中")
 
         app.buttons["operation.Pause"].tap()
