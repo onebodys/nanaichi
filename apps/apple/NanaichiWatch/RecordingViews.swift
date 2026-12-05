@@ -18,14 +18,14 @@ struct RecordButton: View {
     /// マイクのアイコンと、記入になっていない録音の数（右上に小さく）。1つの文字の並びにして、ボタンの中身を1つの要素にする
     /// （アイコンと数を別々のビューで重ねると、それぞれが別の要素になってボタンと重なる）
     private var icon: Text {
-        let mic = Text(Image(systemName: "mic.fill"))
-        guard unsettled > 0 else { return mic }
-        return mic
-            + Text(" \(unsettled)")
+        let mic = Image(systemName: "mic.fill")
+        guard unsettled > 0 else { return Text(mic) }
+        let count = Text(verbatim: "\(unsettled)")
             .font(.system(size: 12, weight: .bold, design: .rounded))
             // ジャーナルの色で塗ったボタンの上では白にする
             .foregroundStyle(inJournalPhase ? Color.white : Color.orange)
             .baselineOffset(8)
+        return Text("\(mic) \(count)")
     }
 
     @ViewBuilder
