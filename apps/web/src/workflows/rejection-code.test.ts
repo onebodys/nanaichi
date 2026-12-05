@@ -38,6 +38,11 @@ const cases: ReadonlyArray<Readonly<{ scene: string; error: WorkflowError; code:
       code: "ANOTHER_SESSION_IN_PROGRESS",
     },
     {
+      scene: "開始を送り直したとき、開始したセッションのあとに別のセッションが始まっているとき",
+      error: { kind: "LaterSessionStarted" },
+      code: "ANOTHER_SESSION_IN_PROGRESS",
+    },
+    {
       scene: "録音した時刻に、録音したときのセッションが終わっていたとき",
       error: { kind: "RecordedAfterSessionEnded" },
       code: "RECORDED_AFTER_SESSION_ENDED",

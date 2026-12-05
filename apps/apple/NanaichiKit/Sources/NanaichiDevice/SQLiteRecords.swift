@@ -228,6 +228,10 @@ extension SQLiteRecords: SessionStore {
         ).map(loadSession)
     }
 
+    func findLatestSessionId() throws -> SessionId? {
+        try sessionId(Row.fetchOne(db, sql: "SELECT id FROM sessions ORDER BY started_at DESC, rowid DESC LIMIT 1"))
+    }
+
     func saveStartedSession(_ session: Session) throws {
         let start = session.events.start
         try db.execute(

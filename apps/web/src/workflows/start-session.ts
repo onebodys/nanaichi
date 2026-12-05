@@ -5,6 +5,7 @@ import { schemaResult, type ValidationError } from "../domain/schema-result.ts";
 import { SessionEventId } from "../domain/session-event.ts";
 import {
   Session,
+  type FindLatestSessionId,
   type FindSessionByEventId,
   type SaveStartedSession,
   type SessionId,
@@ -24,11 +25,22 @@ type SessionAlreadyInProgress = Readonly<{
   sessionId: SessionId;
 }>;
 
-export type StartSessionError = ValidationError | SessionAlreadyInProgress | EventIdConflict;
+/**
+ * 同じ開始の再送で、開始したセッションのあとに別のセッションが始まっている（開いていても閉じていても）。
+ * 画面の表示が古いうちに送り直された開始に、終えたセッションの様子を返さない
+ */
+type LaterSessionStarted = Readonly<{ kind: "LaterSessionStarted" }>;
+
+export type StartSessionError =
+  | ValidationError
+  | SessionAlreadyInProgress
+  | LaterSessionStarted
+  | EventIdConflict;
 
 export type StartSessionDeps = SnapshotDeps &
   Readonly<{
     findSessionByEventId: FindSessionByEventId;
+    findLatestSessionId: FindLatestSessionId;
     saveStartedSession: SaveStartedSession;
     loadAdvanceModeChanges: LoadAdvanceModeChanges;
   }>;
@@ -43,23 +55,23 @@ const ensureNoSessionInProgress = (
     : Result.fail({ kind: "SessionAlreadyInProgress", sessionId: open.id });
 
 /**
- * 同じ開始の再送で、開始したセッションとは別のセッションが開いていれば断る。再送の判断より先に行い、
- * 終えたセッションの様子を次のセッションの変更の番号で返さない（返すと、画面は次のセッションの代わりに
- * 終えたセッションを出す。ADR 0034）
+ * 同じ開始の再送で、開始したセッションが最新のセッションでなければ断る。再送の判断より先に行う。
+ * 再送は記録したセッションの様子をいまの変更の番号で返すので、あとに始まったセッションがあると、終えたセッションの様子を
+ * 次のセッションの変更の番号で返してしまう（画面は次のセッションの代わりに終えたセッションを出す。ADR 0034）
  */
-const ensureNoOtherSession =
-  (recorded: Session) =>
-  (open: Session | undefined): Result.Result<void, SessionAlreadyInProgress> =>
-    open === undefined || open.id === recorded.id
-      ? Result.succeed()
-      : Result.fail({ kind: "SessionAlreadyInProgress", sessionId: open.id });
+const ensureLatestSession =
+  (deps: StartSessionDeps) =>
+  (recorded: Session): Result.Result<Session, LaterSessionStarted> =>
+    deps.findLatestSessionId() === recorded.id
+      ? Result.succeed(recorded)
+      : Result.fail({ kind: "LaterSessionStarted" });
 
 /**
  * セッションを開始する（GLOSSARY の「開始」）。
  *
- * 入力の検証 → 同じ開始が記録済みなら再送として扱う（開始したセッションとは別のセッションが開いていれば断る）
+ * 入力の検証 → 現在のセッションの読み込み（自動終了の時刻を過ぎたセッションは閉じる、`loadOpenSession`）
+ * → 同じ開始が記録済みなら再送として扱う（開始したセッションのあとに別のセッションが始まっていれば断る）
  * → 現在のセッションがないことの確認 → 開始（そのときのフェーズの進め方で計算する） → 記録。
- * 自動終了の時刻を過ぎたセッションは、確認の前に閉じる（`loadOpenSession`）。
  *
  * 時刻と新しいセッションの ID は呼び出し側が渡す（ドメインとワークフローは時計と乱数を読まない）。
  */
@@ -70,9 +82,12 @@ export const startSession =
     now: Date,
     newSessionId: SessionId,
   ): Result.Result<SessionSnapshot, StartSessionError> => {
-    const start = (input: StartSessionInput): Result.Result<SessionSnapshot, StartSessionError> =>
+    const start = (
+      input: StartSessionInput,
+      open: Session | undefined,
+    ): Result.Result<SessionSnapshot, StartSessionError> =>
       Result.pipe(
-        ensureNoSessionInProgress(loadOpenSession(deps)(now)),
+        ensureNoSessionInProgress(open),
         Result.map(() => Session.start(newSessionId, input.id, now, deps.loadAdvanceModeChanges())),
         Result.andThrough((session) => Result.succeed(deps.saveStartedSession(session))),
         Result.map((session) => Session.snapshot(session, now, deps.currentRevision())),
@@ -83,17 +98,18 @@ export const startSession =
       recorded: Session,
     ): Result.Result<SessionSnapshot, StartSessionError> =>
       Result.pipe(
-        ensureNoOtherSession(recorded)(loadOpenSession(deps)(now)),
-        Result.andThen(() =>
-          replayRecordedEvent(recorded, input.id, "Start", now, deps.currentRevision()),
+        ensureLatestSession(deps)(recorded),
+        Result.andThen((session) =>
+          replayRecordedEvent(session, input.id, "Start", now, deps.currentRevision()),
         ),
       );
 
     return Result.pipe(
       parseInput(raw),
       Result.andThen((input) => {
+        const open = loadOpenSession(deps)(now);
         const recorded = deps.findSessionByEventId(input.id);
-        return recorded === undefined ? start(input) : replay(input, recorded);
+        return recorded === undefined ? start(input, open) : replay(input, recorded);
       }),
     );
   };

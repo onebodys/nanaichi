@@ -57,6 +57,7 @@ const extrasOf = (error: WorkflowError): Omit<ApiErrorBody, "error"> => {
     case "SessionAlreadyInProgress":
     case "NoSessionInProgress":
     case "AnotherSessionInProgress":
+    case "LaterSessionStarted":
     case "RecordedAfterSessionEnded":
     case "SessionNotFound":
     case "EventIdConflict":

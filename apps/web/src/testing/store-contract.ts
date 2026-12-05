@@ -199,14 +199,62 @@ export const storeContract = (freshStore: FreshStore): void => {
         succeeded(store.operate(at(1), "End", first));
         const next = inSession(succeeded(store.start(at(2))));
 
-        expect(failed(store.start(at(3), startId))).toEqual({
-          kind: "SessionAlreadyInProgress",
-          sessionId: next.session.id,
-        });
+        expect(failed(store.start(at(3), startId))).toEqual({ kind: "LaterSessionStarted" });
         const current = inSession(store.current(at(4)));
         expect(current.revision).toBe(next.revision);
         expect(current.session).toEqual(next.session);
         expect(current.state.kind).toBe("Focus");
+      });
+    });
+
+    test("開始したのと同じミリ秒に終えて次のセッションを始めても、前のセッションの開始を送り直すと断り、次のセッションには当たらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const startId = uuid();
+        const first = inSession(succeeded(store.start(at(0), startId))).session.id;
+        succeeded(store.operate(at(0), "End", first));
+        const next = inSession(succeeded(store.start(at(0))));
+
+        expect(failed(store.start(at(0), startId))).toEqual({ kind: "LaterSessionStarted" });
+        const current = inSession(store.current(at(0)));
+        expect(current.revision).toBe(next.revision);
+        expect(current.session).toEqual(next.session);
+      });
+    });
+
+    test("次のセッションも終えたあとに前のセッションの開始を送り直すと、終えたセッションの様子は返さずに断り、セッションなしのまま変わらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const startId = uuid();
+        const first = inSession(succeeded(store.start(at(0), startId))).session.id;
+        succeeded(store.operate(at(1), "End", first));
+        const next = inSession(succeeded(store.start(at(2)))).session.id;
+        const nextEnded = inSession(succeeded(store.operate(at(3), "End", next)));
+
+        expect(failed(store.start(at(4), startId))).toEqual({ kind: "LaterSessionStarted" });
+        const current = store.current(at(5));
+        expect(current.kind).toBe("NoSession");
+        expect(current.revision).toBe(nextEnded.revision);
+      });
+    });
+
+    test("次のセッションが自動終了の時刻を過ぎてまだ閉じていないときに前のセッションの開始を送り直すと、終えたセッションの様子は返さずに断り、次のセッションは自動終了する", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const startId = uuid();
+        const first = inSession(succeeded(store.start(at(0), startId))).session.id;
+        succeeded(store.operate(at(1), "End", first));
+        const next = inSession(succeeded(store.start(at(2)))).session.id;
+
+        expect(failed(store.start(at(61), startId))).toEqual({ kind: "LaterSessionStarted" });
+        expect(store.current(at(62)).kind).toBe("NoSession");
+        expect(deps.findOpenSession()).toBeUndefined();
+        const nextState = Session.snapshot(
+          found(deps.findSession(next)),
+          at(62),
+          deps.currentRevision(),
+        );
+        expect(inSession(nextState).state).toMatchObject({ kind: "Ended", endedBy: "AutoEnd" });
       });
     });
 
@@ -327,8 +375,13 @@ export const storeContract = (freshStore: FreshStore): void => {
         });
 
         expect(inSession(store.current(at(11))).session.id).toBe(next.session.id);
-        succeeded(store.operate(at(12), "End", next.session.id));
-        const replayed = inSession(succeeded(store.start(at(13), startId)));
+        const replayed = inSession(
+          Session.snapshot(
+            found(deps.findSession(first.session.id)),
+            at(12),
+            deps.currentRevision(),
+          ),
+        );
         expect(replayed.state).toMatchObject({ kind: "Ended", endedBy: "End", endedAt: at(2) });
         expect(replayed.session.advanceModeChanges).toEqual([
           { at: at(1), mode: mode("Manual", "Auto") },

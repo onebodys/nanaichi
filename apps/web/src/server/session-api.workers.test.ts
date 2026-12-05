@@ -198,7 +198,7 @@ describe("開始", () => {
     const res = await start(id);
 
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "SESSION_ALREADY_IN_PROGRESS" });
+    expect(await res.json()).toEqual({ error: "ANOTHER_SESSION_IN_PROGRESS" });
     expect(await (await getCurrent()).json()).toEqual(next);
   });
 
