@@ -360,15 +360,19 @@ func recordingArrivesAgainWhileTranscribing() async throws {
     let shown = try await devices.start()
     let recording = try devices.record(shown: shown)
     try devices.transfer()
-    var readable = false
+    var transcribed: Data?
 
     let outcomes = await devices.settle { audio in
-        try? devices.arrive(recording)
-        readable = FileManager.default.fileExists(atPath: audio.path(percentEncoded: false))
+        // 中身の違う音声で届けて、置いている音声が置き換わらない（一度も消えない）ことを見分ける
+        let resent = devices.inbox.appending(path: UUID().uuidString)
+        try? Data("送り直した音声".utf8).write(to: resent)
+        try? devices.phone.adopt(recording, audio: resent)
+        try? FileManager.default.removeItem(at: resent)
+        transcribed = try? Data(contentsOf: audio)
         return .text(Sensitive("録音した"))
     }
 
-    #expect(readable)
+    #expect(transcribed == Data("音声".utf8))
     #expect(outcomes == [.written(id: recording.id)])
     #expect(try await devices.entries().count == 1)
     #expect(devices.phone.recordings().isEmpty)
