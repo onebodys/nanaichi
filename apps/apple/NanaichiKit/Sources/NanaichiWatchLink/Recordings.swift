@@ -248,6 +248,9 @@ private func settle(
     let (backend, store) = recordStore()
     switch await writeWatchRecording(recording, body: body, tags: [], using: backend, recordStore: store) {
     case .success: return .written(id: recording.id)
+    // 前に記入にした録音を Watch が送り直し、そのあいだに記入が削除された。記入にしたことに変わりはなく、
+    // 削除した記入と同じ ID では書けない（ADR 0010）ので、やり直さない
+    case .failure(.backend(.rejected(.journalEntryNotFound))): return .written(id: recording.id)
     case .failure(.recordStoreChanged): return .refused(id: recording.id, reason: .recordStoreChanged)
     case .failure(.backend(.rejected(.recordedAfterSessionEnded))):
         return .refused(id: recording.id, reason: .recordedAfterSessionEnded)

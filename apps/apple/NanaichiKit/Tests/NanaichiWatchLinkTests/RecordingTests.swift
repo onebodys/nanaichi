@@ -378,6 +378,27 @@ func recordingArrivesAgainWhileTranscribing() async throws {
     #expect(devices.phone.recordings().isEmpty)
 }
 
+@Test("記入にした録音を Watch が送り直すあいだに記入が削除されても、書き直さずに記入にしたと返し、音声のファイルは残らない")
+@MainActor
+func resentRecordingWhoseEntryWasDeleted() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    try devices.transfer()
+    _ = await devices.settle()
+    // 結果が Watch に届く前に、Web でその記入を削除し、Watch が同じ録音を送り直した
+    _ = await devices.backend.deleteJournalEntry(id: recording.id)
+    try devices.transfer()
+
+    let outcomes = await devices.settle()
+    _ = devices.deliver(outcomes)
+
+    #expect(outcomes == [.written(id: recording.id)])
+    #expect(try await devices.entries().isEmpty)
+    #expect(devices.audioFiles().isEmpty)
+    #expect(devices.phone.recordings().isEmpty)
+}
+
 @Test("iPhone が届いた録音を置けなかったら、Watch は音声を残し、つながり直して送り直すと記入になる")
 @MainActor
 func recordingLostOnPhoneIsResent() async throws {

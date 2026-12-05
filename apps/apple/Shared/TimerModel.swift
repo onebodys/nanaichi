@@ -46,6 +46,8 @@ final class TimerModel {
     /// 今日の集中時間を読み込み直すかを決める値。完了セットが増えうるときだけ読み込み直す（ADR 0014）
     @ObservationIgnored private var todayFocusKey: StatsRefreshKey?
     @ObservationIgnored private var countedEndedSession: SessionId?
+    /// まとめの記入を数え始めた回数。最後に数え始めたものの答えだけを使う
+    @ObservationIgnored private var endedEntriesCounting = 0
     /// セッション中は App Nap で刻みが遅れないようにする（音が遅れて鳴らないように）。Mac のためのもの
     @ObservationIgnored private var activity: NSObjectProtocol?
     /// 手元のスナップショットが替わったときに呼ぶ。iPhone はこれで Watch に知らせる（ADR 0031）
@@ -285,19 +287,17 @@ final class TimerModel {
 
     /// Watch の録音を記入にしたあと、記入したセッション `sessions` のどれかが開いていれば、今の様子を読み直して反映し、
     /// Watch にも知らせる（iPhone だけ、Issue #74）。開いているセッションに書くと自動終了の時刻が延びるが、アカウントの記録先では
-    /// 同期の接続が裏で切れていることがあるので、同期メッセージを待たない。まとめを出している終わったセッションへの記入なら、
-    /// 今の様子は読み直さず（終了のまとめを消さない）、まとめの記入の数だけを数え直す
+    /// 同期の接続が裏で切れていることがあるので、同期メッセージを待たない。画面が自動終了したと見ていても、記入で延びていることが
+    /// あるので、先に読み直す。読み直しても記入したセッションが開いていなければ反映せず（終了のまとめを消さない）、
+    /// まとめを出している終わったセッションへの記入なら、まとめの記入の数だけを数え直す
     func reloadAfterRecordedEntries(in sessions: Set<SessionId>) async {
-        if case .ended(let session, _) = view, sessions.contains(session.id) {
-            countedEndedSession = nil
-            refreshDerivedCounts()
-            return
-        }
-        guard case .success(let received) = await receive({ await backend.getCurrentSession() }),
+        if case .success(let received) = await receive({ await backend.getCurrentSession() }),
             case .session(_, _, let session, _) = received.snapshot, sessions.contains(session.id)
-        else { return }
-        apply(received)
-        await notifications.settle()
+        {
+            apply(received)
+            await notifications.settle()
+        }
+        if case .ended(let session, _) = view, sessions.contains(session.id) { countEndedEntries(of: session.id) }
     }
 
     /// Watch に答える前に読み込むのを待つ長さ。WatchConnectivity の答えを待たせすぎない
@@ -369,13 +369,21 @@ final class TimerModel {
         if case .ended(let session, _) = view, countedEndedSession != session.id {
             countedEndedSession = session.id
             endedEntries = .notYetCounted
-            Task {
-                // 終わったばかりのセッションは、いちばん新しいページの先頭にある
-                guard case .success(let page) = await backend.getTimeline(before: nil),
-                    let ended = page.sessions.first(where: { $0.session.id == session.id })
-                else { return }
-                endedEntries = .counted(ended.entries.count)
-            }
+            countEndedEntries(of: session.id)
+        }
+    }
+
+    /// 終わったセッション `session` の記入を数える。数えているあいだにまた数え始めたら（遅れて届いた録音を記入にした）、
+    /// 前に始めたほうの答えは捨てる（答えが入れ替わって届いても、古い数で上書きしない）
+    private func countEndedEntries(of session: SessionId) {
+        endedEntriesCounting += 1
+        let counting = endedEntriesCounting
+        Task {
+            // 終わったばかりのセッションは、いちばん新しいページの先頭にある
+            guard case .success(let page) = await backend.getTimeline(before: nil), counting == endedEntriesCounting,
+                let ended = page.sessions.first(where: { $0.session.id == session })
+            else { return }
+            endedEntries = .counted(ended.entries.count)
         }
     }
 }
