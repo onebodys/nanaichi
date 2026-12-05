@@ -154,6 +154,91 @@ struct SessionContractTests {
         }
     }
 
+    @Test("開始の答えが返らないうちにそのセッションが終わって次のセッションが始まり、同じ開始を送り直すと、終えたセッションの様子は返さずに断り、次のセッションには当たらない")
+    func resentStartAfterNextSessionStarted() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let startId = eventId()
+            let first = try inSession(store.start(at(0), id: startId).get()).session.id
+            _ = try store.operate(at(1), .end, session: first).get()
+            let next = try store.start(at(2)).get()
+
+            #expect(try failed(store.start(at(3), id: startId)) == .laterSessionStarted)
+            let current = try store.current(at(4))
+            #expect(current.revision == next.revision)
+            #expect(try inSession(current).session == inSession(next).session)
+            #expect(try inSession(current).state.kind == .focus)
+        }
+    }
+
+    @Test("開始したのと同じミリ秒に終えて次のセッションを始めても、前のセッションの開始を送り直すと断り、次のセッションには当たらない")
+    func resentStartAfterNextSessionStartedInSameMillisecond() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let startId = eventId()
+            let first = try inSession(store.start(at(0), id: startId).get()).session.id
+            _ = try store.operate(at(0), .end, session: first).get()
+            let next = try store.start(at(0)).get()
+
+            #expect(try failed(store.start(at(0), id: startId)) == .laterSessionStarted)
+            let current = try store.current(at(0))
+            #expect(current.revision == next.revision)
+            #expect(try inSession(current).session == inSession(next).session)
+        }
+    }
+
+    @Test("次のセッションも終えたあとに前のセッションの開始を送り直すと、終えたセッションの様子は返さずに断り、セッションなしのまま変わらない")
+    func resentStartAfterNextSessionEnded() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let startId = eventId()
+            let first = try inSession(store.start(at(0), id: startId).get()).session.id
+            _ = try store.operate(at(1), .end, session: first).get()
+            let next = try inSession(store.start(at(2)).get()).session.id
+            let nextEnded = try store.operate(at(3), .end, session: next).get()
+
+            #expect(try failed(store.start(at(4), id: startId)) == .laterSessionStarted)
+            let current = try store.current(at(5))
+            #expect(isNoSession(current))
+            #expect(current.revision == nextEnded.revision)
+        }
+    }
+
+    @Test("次のセッションが自動終了の時刻を過ぎてまだ閉じていないときに前のセッションの開始を送り直すと、終えたセッションの様子は返さずに断り、次のセッションは自動終了する")
+    func resentStartAfterNextSessionPassedAutoEnd() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let startId = eventId()
+            let first = try inSession(store.start(at(0), id: startId).get()).session.id
+            _ = try store.operate(at(1), .end, session: first).get()
+            let next = try inSession(store.start(at(2)).get()).session.id
+
+            #expect(try failed(store.start(at(61), id: startId)) == .laterSessionStarted)
+            #expect(try isNoSession(store.current(at(62))))
+            #expect(try records.findOpenSession() == nil)
+            let nextState = try #require(try records.findSession(next))
+                .snapshot(at: at(62), revision: try records.currentRevision())
+            #expect(try ended(inSession(nextState).state)?.endedBy == .autoEnd)
+        }
+    }
+
+    @Test("開始の答えが返らないうちにそのセッションが終わり、ほかのセッションが開いていなければ、同じ開始を送り直すと終えたセッションの様子が返る")
+    func resentStartReturnsEndedSession() throws {
+        try freshStore { records in
+            let store = Operator(records: records)
+            let startId = eventId()
+            let first = try inSession(store.start(at(0), id: startId).get()).session.id
+            let ended = try store.operate(at(1), .end, session: first).get()
+
+            let resent = try store.start(at(2), id: startId).get()
+
+            #expect(resent.revision == ended.revision)
+            #expect(try inSession(resent).session == inSession(ended).session)
+            #expect(try inSession(resent).state == inSession(ended).state)
+            #expect(try isNoSession(store.current(at(3))))
+        }
+    }
+
     @Test("確かめたセッションが終わって次のセッションが始まっていると、確かめたセッションへの操作は断られ、次のセッションには当たらない")
     func operationForCheckedSessionMissesNextSession() throws {
         try freshStore { records in
@@ -250,7 +335,9 @@ struct SessionContractTests {
                 first.session.id, TimerState.Ended(endedAt: at(10), endedBy: .autoEnd, completedSets: 0))
 
             #expect(try inSession(store.current(at(11))).session.id == next.session.id)
-            let replayed = try inSession(store.start(at(12), id: startId).get())
+            let replayed = try inSession(
+                try #require(try records.findSession(first.session.id))
+                    .snapshot(at: at(12), revision: try records.currentRevision()))
             #expect(ended(replayed.state)?.endedBy == .end)
             #expect(ended(replayed.state)?.endedAt == at(2))
             #expect(replayed.session.advanceModeChanges == [AdvanceModeChange(at: at(1), mode: mode(.manual, .auto))])

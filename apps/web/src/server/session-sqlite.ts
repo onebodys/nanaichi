@@ -22,6 +22,7 @@ import {
   type CurrentRevision,
   type FindOpenSession,
   type FindSession,
+  type FindLatestSessionId,
   type FindSessionByEventId,
   type SaveStartedSession,
 } from "../domain/session.ts";
@@ -164,6 +165,7 @@ export type SessionSqlite = Readonly<{
   findOpenSession: FindOpenSession;
   findSession: FindSession;
   findSessionByEventId: FindSessionByEventId;
+  findLatestSessionId: FindLatestSessionId;
   saveStartedSession: SaveStartedSession;
   appendSessionOperation: AppendSessionOperation;
   closeSession: CloseSession;
@@ -233,6 +235,11 @@ export const sessionSqlite = (sql: SqlStorage): SessionSqlite => {
         sessionIdOf(
           sql.exec("SELECT session_id AS id FROM session_events WHERE id = ?", eventId).toArray(),
         ),
+      ),
+
+    findLatestSessionId: () =>
+      sessionIdOf(
+        sql.exec("SELECT id FROM sessions ORDER BY started_at DESC, rowid DESC LIMIT 1").toArray(),
       ),
 
     saveStartedSession: (session) => {

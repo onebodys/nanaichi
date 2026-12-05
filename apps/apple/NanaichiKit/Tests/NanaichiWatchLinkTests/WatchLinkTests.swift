@@ -348,6 +348,33 @@ func resentEndAfterNextSessionStartedIsRefused() async throws {
     #expect(currentSession == nextSession)
 }
 
+@Test("開始の答えが Watch に返らないうちにほかの端末でそのセッションを終えて次のセッションが始まり、Watch が同じ ID で頼み直すと、終えたセッションの様子を画面に渡さず、表示が古いと断る")
+@MainActor
+func resentStartAfterNextSessionStartedIsRefused() async throws {
+    let clock = TestClock()
+    let backend = phoneBackend(clock)
+    let start = WatchMessage.start(id: eventId(), recordStore: store.store)
+    let shown = sessionOf(await replyTo(start, using: backend, recordStore: store))
+    clock.advance(minutes: 1)
+    _ = try await backend.operateSession(id: eventId(), kind: .end, session: try #require(shown)).get()
+    clock.advance(minutes: 1)
+    let next = try await backend.startSession(id: eventId()).get()
+    clock.advance(minutes: 1)
+    var handed: [PhoneSnapshot] = []
+
+    let answer = await answerWatch(start, recordStore: { (backend, store) }, answered: { handed.append($0) })
+
+    #expect(answer == .refused(message: watchOutdatedMessage))
+    #expect(handed.isEmpty)
+    let current = try await backend.getCurrentSession().get()
+    #expect(current.revision == next.revision)
+    guard case .session(_, _, let nextSession, _) = next, case .session(_, _, let currentSession, _) = current else {
+        Issue.record("次のセッションが開いていない")
+        return
+    }
+    #expect(currentSession == nextSession)
+}
+
 @Test("Watch が前の記録先を出したまま開始・操作すると、iPhone のいまの記録先は変えず、表示が古いと断る")
 func requestForPreviousRecordStoreIsRefused() async throws {
     let backend = phoneBackend(TestClock())

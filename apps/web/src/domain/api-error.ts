@@ -15,7 +15,7 @@ const API_ERROR_CODES = [
   "SESSION_ALREADY_IN_PROGRESS",
   /** セッションの外での操作やジャーナル記入（409） */
   "NO_SESSION_IN_PROGRESS",
-  /** 操作したセッションとは別のセッションが開いている（409） */
+  /** 操作したセッションとは別のセッションが開いている。開始の再送では、開始したセッションのあとに別のセッションが始まっている（409） */
   "ANOTHER_SESSION_IN_PROGRESS",
   /** 録音した時刻に、録音したときのセッションが終わっていた（409、ADR 0031） */
   "RECORDED_AFTER_SESSION_ENDED",

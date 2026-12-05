@@ -259,6 +259,9 @@ public protocol SessionStore {
     func findSession(_ id: SessionId) throws -> Session?
     /// 操作イベント `eventId` を含むセッション（閉じたものも含む）
     func findSessionByEventId(_ eventId: SessionEventId) throws -> Session?
+    /// 開始した時刻がいちばん新しいセッションの ID（開いていても閉じていても）。同じ時刻なら、あとに記録したもの。
+    /// セッションが1つもなければ nil（開始の再送で、開始したあとに別のセッションが始まったかを見分けるのに使う）
+    func findLatestSessionId() throws -> SessionId?
     /// 始めたばかりのセッションを、開始の操作イベントとともに記録する
     func saveStartedSession(_ session: Session) throws
     func appendSessionOperation(_ sessionId: SessionId, _ operation: RecordedSessionEvent<SessionOperation>) throws

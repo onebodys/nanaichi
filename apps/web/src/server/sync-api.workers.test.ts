@@ -81,7 +81,8 @@ const withBody = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-const start = () => request("/api/session", withBody("POST", { id: crypto.randomUUID() }));
+const start = (id: string = crypto.randomUUID()) =>
+  request("/api/session", withBody("POST", { id }));
 const operate = async (kind: string) =>
   request(
     "/api/session/commands",
@@ -179,6 +180,22 @@ describe("セッションの同期", () => {
     const phone = await connect();
 
     const res = await operate("SkipBreak");
+
+    expect(res.status).toBe(409);
+    await phone.flush();
+    expect(phone.received).toEqual([]);
+  });
+
+  test("開始したセッションを終えて次のセッションを始めたあとに、同じ開始を送り直して断られると、何も届かない", async () => {
+    const id = crypto.randomUUID();
+    await start(id);
+    passTo(minutes(1));
+    await operate("End");
+    passTo(minutes(2));
+    await start();
+    const phone = await connect();
+
+    const res = await start(id);
 
     expect(res.status).toBe(409);
     await phone.flush();

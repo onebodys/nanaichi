@@ -259,6 +259,12 @@ export type FindSession = (id: SessionId) => Session | undefined;
 /** 操作イベントの ID から、そのイベントを含むセッションを探す（二重送信の判定に使う） */
 export type FindSessionByEventId = (eventId: SessionEventId) => Session | undefined;
 
+/**
+ * 開始した時刻がいちばん新しいセッションの ID。開いていても閉じていてもよい。同じ時刻なら、あとに記録したもの。
+ * セッションが1つもなければ undefined（開始の再送で、開始したあとに別のセッションが始まったかを見分けるのに使う）
+ */
+export type FindLatestSessionId = () => SessionId | undefined;
+
 /** 開始したばかりのセッションを、開始の操作イベントとともに記録する */
 export type SaveStartedSession = (session: Session) => void;
 
