@@ -1906,6 +1906,23 @@ span.panel-quiet {
   transform: translate(6px, -6px);
 }
 
+/* 盤の下に、プライバシーポリシー・利用規約・問い合わせ先を1行で（Issue #167） */
+.legal {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  padding: 16px 4px 0;
+  color: var(--muted);
+  font-size: var(--t-small);
+}
+
+.legal a {
+  color: inherit;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------------------------------------------------------------------------
  * 入ってくる動き。スクリプトが動かなければ何も隠さない（html.js のときだけ隠して始める）
  * ------------------------------------------------------------------------- */

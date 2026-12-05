@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Result } from "@praha/byethrow";
 import { authClient } from "./auth-client.ts";
 import { LinkButton } from "./components/ui/button.tsx";
+import { LegalLinks } from "./legal-links.tsx";
 import { LogoMark } from "./logo-mark.tsx";
 
 /**
@@ -140,6 +141,9 @@ export const LoginPage = ({ error }: LoginPageProps) => {
         )}
 
         {import.meta.env.DEV && deviceSession.kind === "Clear" && <TestSignInForm />}
+
+        {/* ログインする前に読めるよう、ログインのボタンの下に置く */}
+        <LegalLinks />
       </div>
     </main>
   );

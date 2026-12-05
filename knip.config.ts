@@ -23,11 +23,13 @@ export default {
       // LP（landing.html）の入口は vite.config.ts の environments.client にあり、Vite+ プラグインが読まないので教える（ADR 0024）
       // この端末の記録先（device/index.ts）は、画面がまだ読み込んでいない。router から動的 import するまで入口として教える（Issue #85）
       // プレビューの Worker（preview-worker.ts）の入口は wrangler.preview.jsonc にあり、knip が読まないので教える（ADR 0025）
+      // プライバシーポリシーと利用規約（privacy.html・terms.html）の CSS は HTML の <link> からだけ読まれ、knip が HTML を読まないので教える（Issue #167）
       entry: [
         "e2e.config.ts",
         "tests/**/*.e2e.ts",
         "public/sw.js",
         "src/client/landing/main.ts",
+        "src/client/legal/legal.css",
         "src/device/index.ts",
         "src/server/preview-worker.ts",
       ],

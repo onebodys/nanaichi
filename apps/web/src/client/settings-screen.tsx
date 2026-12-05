@@ -36,6 +36,7 @@ import {
 import { Import } from "../domain/import.ts";
 import type { ClosedSession } from "../domain/session-record.ts";
 import { ReadOnlyEntry } from "./entry-parts.tsx";
+import { LegalLinks } from "./legal-links.tsx";
 import {
   deviceRecordsLabelOf,
   deviceSessionLabelOf,
@@ -779,6 +780,8 @@ export const SettingsScreen = ({
           <WriteSection />
           <TagSection tagUsage={tagUsage} />
           <AccountSection />
+          {/* ログインしていない人はアカウントのメニューがないので、記録先を問わずここからもたどれるようにする */}
+          <LegalLinks />
         </div>
       </div>
     </OverlayScreen>

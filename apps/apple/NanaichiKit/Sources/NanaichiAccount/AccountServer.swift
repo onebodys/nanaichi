@@ -8,6 +8,12 @@ public enum AccountServer {
         return url
     }()
 
+    /// プライバシーポリシーのページ（Issue #167）。開発用のサーバーにつないでいても、載せているのは本番のページなので本番の URL
+    public static let privacyPolicyURL = production.appending(path: "privacy")
+
+    /// 利用規約のページ（Issue #167）。プライバシーポリシーと同じく本番の URL
+    public static let termsURL = production.appending(path: "terms")
+
     /// 同期の WebSocket（`GET /api/ws`、ADR 0012）。https のサーバーなら wss、http（開発）なら ws
     static func syncURL(_ server: URL) -> URL {
         url(server, scheme: server.scheme == "http" ? "ws" : "wss", path: ["ws"], query: [])

@@ -87,6 +87,23 @@ function DropdownMenuItem({
   );
 }
 
+/**
+ * 別のページへのリンク（Base UI の `Menu.LinkItem`、`<a>` を描く）。shadcn/ui の元のコードにはないので、
+ * `DropdownMenuItem` と同じ見た目で足した（Issue #167）。押せるので指の形のカーソルにする（AGENTS.md §5）
+ */
+function DropdownMenuLinkItem({ className, ...props }: MenuPrimitive.LinkItem.Props) {
+  return (
+    <MenuPrimitive.LinkItem
+      data-slot="dropdown-menu-link-item"
+      className={cn(
+        "relative flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 function DropdownMenuSeparator({ className, ...props }: MenuPrimitive.Separator.Props) {
   return (
     <MenuPrimitive.Separator
@@ -105,6 +122,7 @@ export {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuLinkItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 };

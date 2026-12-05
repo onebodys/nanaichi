@@ -7,6 +7,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuLinkItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./components/ui/dropdown-menu.tsx";
@@ -14,7 +15,7 @@ import { todayFocusOf, type TodayFocus } from "./focus-time-text.ts";
 import { LogoMark } from "./logo-mark.tsx";
 import { useRecordStore } from "./record-store.ts";
 
-/** アカウントのメニュー。名前の頭文字のボタンから開き、ログアウトできる */
+/** アカウントのメニュー。名前の頭文字のボタンから開き、ログアウトできる。プライバシーポリシーと利用規約もここから開く */
 const AccountMenu = ({ name }: Readonly<{ name: string }>) => {
   // アカウントを消している間にログアウトしてページを移ると、削除の要求が途中で止まりうる（ADR 0037）
   const deleting = useAccountDeletion().kind === "Deleting";
@@ -34,6 +35,14 @@ const AccountMenu = ({ name }: Readonly<{ name: string }>) => {
         <DropdownMenuItem disabled={deleting} onClick={() => void signOut()}>
           ログアウト
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {/* ホーム画面に追加した PWA では同じ窓で開くと戻れないので、新しいタブ（PWA ではブラウザ）で開く（Issue #167） */}
+        <DropdownMenuLinkItem href="/privacy" target="_blank" rel="noopener" closeOnClick>
+          プライバシーポリシー
+        </DropdownMenuLinkItem>
+        <DropdownMenuLinkItem href="/terms" target="_blank" rel="noopener" closeOnClick>
+          利用規約
+        </DropdownMenuLinkItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
