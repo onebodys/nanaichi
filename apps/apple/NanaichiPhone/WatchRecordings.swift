@@ -5,8 +5,9 @@ import UIKit
 
 /// Watch から届いた録音を、端末の中で文字にして、いまの記録先にジャーナル記入として書く（ADR 0031、Issue #74）。
 ///
-/// - 録音が届いたとき・Watch とつながったとき・アプリが前に出たときに、置いている録音を文字にして書く（`settleRecordings`）
-/// - 記入にした・断ったら、音声を消して Watch に結果を返す。文字にできなかった・記録先に届かなかったら残し、次の機会に書き直す
+/// - 録音が届いたとき・Watch とつながったとき・Watch に届くようになったとき・アプリが前に出たときに、置いている録音を文字にして
+///   書く（`settleRecordings`）
+/// - 記入にした・断ったら、Watch に結果を返してから音声を消す。文字にできなかった・記録先に届かなかったら残し、次の機会に書き直す
 /// - 開いているセッションに書いたら、今の様子を読み直して画面と通知の予約と Watch に反映する（自動終了の時刻が延びる）
 /// - 一度に1つだけ走らせる。走っているあいだに届いたら、終わってからもう一度走らせる
 @MainActor
@@ -57,8 +58,7 @@ final class WatchRecordingIntake {
         let sessions = Dictionary(folder.recordings().map { ($0.id, $0.session) }) { first, _ in first }
         let outcomes = await settleRecordings(
             in: folder, recordStore: { [model] in (model.services.backend, model.services.recordStore.store) },
-            transcribe: transcribeOnDevice)
-        for outcome in outcomes { relay.tell(outcome) }
+            transcribe: transcribeOnDevice, tell: relay.tell)
         let written = Set(
             outcomes.compactMap { outcome -> SessionId? in
                 switch outcome {

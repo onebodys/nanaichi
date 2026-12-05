@@ -129,7 +129,14 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
         }
     }
 
-    /// Watch から録音が届いた。WatchConnectivity はこの関数から戻るとファイルを消すので、その前にフォルダへ移す
+    /// Watch に届くようになった。前に文字にできなかった録音を書き直す（Watch はこのとき、結果が届いていない録音を送り直す）
+    func sessionReachabilityDidChange(_ session: WCSession) {
+        guard session.isReachable else { return }
+        Task { @MainActor [recordings] in recordings?.waiting() }
+    }
+
+    /// Watch から録音が届いた。WatchConnectivity はこの関数から戻るとファイルを消すので、その前にフォルダへ移す。
+    /// 移せなかったら何もしない（Watch は結果が届くまで音声を残し、つながり直したときに送り直す）
     func session(_ session: WCSession, didReceive file: WCSessionFile) {
         guard let recordings, let data = file.metadata?[WatchLinkCoding.recordingKey] as? Data,
             let recording = WatchLinkCoding.decode(WatchRecording.self, from: data),

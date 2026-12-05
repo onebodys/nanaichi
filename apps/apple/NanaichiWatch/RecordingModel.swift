@@ -9,8 +9,8 @@ import Observation
 /// - 録音ボタンを押すと、マイクの許可を確かめて録音し始める。断られていたら、設定で許可するよう知らせる
 /// - 録音の画面で ✓ を押すか 60 秒たったら、録音を `RecordingFolder` に置いて iPhone に送る。× なら捨てる。
 ///   録音しているあいだもタイマーは裏で進む（`WatchModel` が刻み続ける）
-/// - iPhone に届いたら音声を消し、iPhone から結果が届いたら録音を消す。それまでは記入になっていない録音として数え、
-///   録音ボタンに数を出す。断られたら一度知らせる
+/// - iPhone から結果が届いたら録音を消す。それまでは音声を残して iPhone とつながるたびに送り直し、記入になっていない録音として
+///   数えて録音ボタンに数を出す。断られたら一度知らせる
 @Observable
 @MainActor
 final class RecordingModel {
@@ -60,8 +60,6 @@ final class RecordingModel {
             switch event {
             case .ready:
                 sendAll()
-            case .delivered(let id):
-                folder.delivered(id)
             case .failed:
                 Task {
                     try? await Task.sleep(for: Self.resendAfter)
@@ -139,7 +137,7 @@ final class RecordingModel {
         return finished
     }
 
-    /// 送っていない録音（iPhone に届いたと確かめていないもの）を送る。送っている途中のものは送り直さない
+    /// 結果が届いていない録音を送る。送っている途中のものは送り直さない
     private func sendAll() {
         for recording in folder.toSend() {
             link.send(recording, audio: folder.audioURL(of: recording.id))

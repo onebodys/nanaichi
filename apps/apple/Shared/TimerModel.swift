@@ -285,9 +285,14 @@ final class TimerModel {
 
     /// Watch の録音を記入にしたあと、記入したセッション `sessions` のどれかが開いていれば、今の様子を読み直して反映し、
     /// Watch にも知らせる（iPhone だけ、Issue #74）。開いているセッションに書くと自動終了の時刻が延びるが、アカウントの記録先では
-    /// 同期の接続が裏で切れていることがあるので、同期メッセージを待たない。終わったセッションへの記入では反映しない
-    /// （終了のまとめを消さない）
+    /// 同期の接続が裏で切れていることがあるので、同期メッセージを待たない。まとめを出している終わったセッションへの記入なら、
+    /// 今の様子は読み直さず（終了のまとめを消さない）、まとめの記入の数だけを数え直す
     func reloadAfterRecordedEntries(in sessions: Set<SessionId>) async {
+        if case .ended(let session, _) = view, sessions.contains(session.id) {
+            countedEndedSession = nil
+            refreshDerivedCounts()
+            return
+        }
         guard case .success(let received) = await receive({ await backend.getCurrentSession() }),
             case .session(_, _, let session, _) = received.snapshot, sessions.contains(session.id)
         else { return }

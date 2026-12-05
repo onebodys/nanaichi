@@ -14,12 +14,10 @@ enum PhoneLinkEvent: Sendable {
 
 /// Watch に届く、録音の転送の変化（Issue #74、`Recordings.swift`）
 enum RecordingLinkEvent: Sendable {
-    /// iPhone とつなぐ準備ができた。残っている録音を送り直せる
+    /// iPhone とつなぐ準備ができた・iPhone に届くようになった。結果が届いていない録音を送り直す
     case ready
-    /// 録音が iPhone に届いた
-    case delivered(JournalEntryId)
     /// 録音を iPhone に送れなかった。あとで送り直す
-    case failed(JournalEntryId)
+    case failed
     /// iPhone が録音をどうしたか
     case outcome(RecordingOutcome)
 }
@@ -86,6 +84,7 @@ final class WatchConnectivityPhoneLink: NSObject, PhoneLink, WCSessionDelegate, 
 
     func sessionReachabilityDidChange(_ session: WCSession) {
         yieldReach(session)
+        if session.isReachable { recordings.continuation.yield(.ready) }
     }
 
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
@@ -112,9 +111,10 @@ final class WatchConnectivityPhoneLink: NSObject, PhoneLink, WCSessionDelegate, 
         (metadata?[WatchLinkCoding.recordingKey] as? Data).flatMap { WatchLinkCoding.decode(WatchRecording.self, from: $0) }
     }
 
+    /// 転送が終わっても iPhone が録音を置けたとは限らないので、音声は結果が届くまで消さない。送れなかったときだけ知らせる
     func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: (any Error)?) {
-        guard let recording = Self.recording(in: fileTransfer.file.metadata) else { return }
-        recordings.continuation.yield(error == nil ? .delivered(recording.id) : .failed(recording.id))
+        guard error != nil, Self.recording(in: fileTransfer.file.metadata) != nil else { return }
+        recordings.continuation.yield(.failed)
     }
 
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {

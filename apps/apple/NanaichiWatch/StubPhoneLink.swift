@@ -124,7 +124,7 @@
     extension StubPhoneLink {
         func recordingEvents() -> AsyncStream<RecordingLinkEvent> { recordings.stream }
 
-        /// 届く iPhone なら、録音を iPhone の代わりのフォルダに写して届いたと知らせ、記録先に書いて結果を返す。
+        /// 届く iPhone なら、録音を iPhone の代わりのフォルダに写し、記録先に書いて結果を返す。
         /// 届かないあいだは何もしない（OS が預かっていることにする。届くようになったら Watch が送り直す）
         func send(_ recording: WatchRecording, audio: URL) {
             guard reach.withLock({ $0 }) == .reachable else {
@@ -135,12 +135,12 @@
             guard (try? FileManager.default.copyItem(at: audio, to: arrived)) != nil,
                 (try? phoneFolder.adopt(recording, audio: arrived)) != nil
             else { return }
-            recordings.continuation.yield(.delivered(recording.id))
+            try? FileManager.default.removeItem(at: arrived)
             Task { @MainActor [backend, recordStore, phoneFolder, recordings] in
-                let outcomes = await settleRecordings(
+                await settleRecordings(
                     in: phoneFolder, recordStore: { (backend, recordStore.store) },
-                    transcribe: { _ in .text(Sensitive("録音した")) })
-                for outcome in outcomes { recordings.continuation.yield(.outcome(outcome)) }
+                    transcribe: { _ in .text(Sensitive("録音した")) },
+                    tell: { recordings.continuation.yield(.outcome($0)) })
             }
         }
 

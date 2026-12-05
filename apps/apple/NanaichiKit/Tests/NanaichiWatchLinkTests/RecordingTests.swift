@@ -33,6 +33,8 @@ private final class Devices {
     let inbox: URL
     /// iPhone のいまの記録先の印
     var phoneStore = store.store
+    /// iPhone が Watch に返した結果
+    var told: [RecordingOutcome] = []
     private let root: URL
 
     init() throws {
@@ -62,21 +64,26 @@ private final class Devices {
         return recording
     }
 
-    /// WatchConnectivity が Watch の送る録音を iPhone に届け、Watch が届いたと確かめる
+    /// WatchConnectivity が Watch の送る録音を iPhone に届ける
     func transfer() throws {
-        for recording in watch.toSend() {
-            let arrived = inbox.appending(path: UUID().uuidString)
-            try FileManager.default.copyItem(at: watch.audioURL(of: recording.id), to: arrived)
-            try phone.adopt(recording, audio: arrived)
-            watch.delivered(recording.id)
-        }
+        for recording in watch.toSend() { try arrive(recording) }
+    }
+
+    /// Watch の録音 `recording` の音声が iPhone の受け取り口に届き、iPhone がフォルダに移す。
+    /// WatchConnectivity は、受け取った関数から戻ると受け取り口のファイルを消す
+    func arrive(_ recording: WatchRecording) throws {
+        let arrived = inbox.appending(path: UUID().uuidString)
+        try FileManager.default.copyItem(at: watch.audioURL(of: recording.id), to: arrived)
+        try phone.adopt(recording, audio: arrived)
+        try? FileManager.default.removeItem(at: arrived)
     }
 
     /// iPhone が置いている録音を文字にして書く
     func settle(transcribe: (URL) async -> Transcription = { _ in .text(Sensitive("録音した")) }) async
         -> [RecordingOutcome]
     {
-        await settleRecordings(in: phone, recordStore: { (backend, phoneStore) }, transcribe: transcribe)
+        await settleRecordings(
+            in: phone, recordStore: { (backend, phoneStore) }, transcribe: transcribe, tell: { self.told.append($0) })
     }
 
     /// Watch が結果を受け取る。知らせる理由を返す
@@ -116,6 +123,7 @@ func recordingBecomesEntry() async throws {
     let notices = devices.deliver(outcomes)
 
     #expect(outcomes == [.written(id: recording.id)])
+    #expect(devices.told == outcomes)
     #expect(notices.isEmpty)
     let entry = try #require(try await devices.entries().first)
     #expect(entry.id == recording.id)
@@ -190,6 +198,7 @@ func recordStoreChangedWhileTranscribing() async throws {
         devices.phoneStore = RecordStoreId("account")
         return .text(Sensitive("録音した"))
     }
+    _ = devices.deliver(outcomes)
 
     #expect(outcomes == [.refused(id: recording.id, reason: .recordStoreChanged)])
     #expect(try await devices.entries().isEmpty)
@@ -210,6 +219,7 @@ func recordingForUnknownSessionIsRefused() async throws {
 
     try devices.transfer()
     let outcomes = await devices.settle()
+    _ = devices.deliver(outcomes)
 
     #expect(outcomes == [.refused(id: recording.id, reason: .sessionNotFound)])
     #expect(devices.audioFiles().isEmpty)
@@ -224,6 +234,7 @@ func silentRecordingIsRefused() async throws {
 
     try devices.transfer()
     let outcomes = await devices.settle { _ in .text(Sensitive(" \n")) }
+    _ = devices.deliver(outcomes)
 
     #expect(outcomes == [.refused(id: recording.id, reason: .nothingHeard)])
     #expect(try await devices.entries().isEmpty)
@@ -239,6 +250,7 @@ func unreadableRecordingIsRefused() async throws {
 
     try devices.transfer()
     let outcomes = await devices.settle { _ in .unreadable }
+    _ = devices.deliver(outcomes)
 
     #expect(outcomes == [.refused(id: recording.id, reason: .nothingHeard)])
     #expect(devices.audioFiles().isEmpty)
@@ -257,11 +269,10 @@ func recordingKeptUntilPhoneIsReachable() async throws {
     #expect(devices.watch.recordings().map(\.id) == [first.id, second.id])
     #expect(devices.watch.toSend().map(\.id) == [first.id, second.id])
 
-    // 届くようになり、iPhone に届いた。文字にして書き終えるまでは、Watch の数に残る（音声は消える）
+    // 届くようになり、iPhone に届いた。結果が届くまでは、Watch の数に残り、音声も残る（送り直せるように）
     try devices.transfer()
     #expect(devices.watch.recordings().count == 2)
-    #expect(devices.watch.toSend().isEmpty)
-    #expect(!devices.watch.hasAudio(first.id))
+    #expect(devices.watch.toSend().map(\.id) == [first.id, second.id])
 
     let outcomes = await devices.settle()
     _ = devices.deliver(outcomes)
@@ -308,12 +319,14 @@ func unreachableRecordStoreKeepsRecording() async throws {
 
     try devices.transfer()
     let first = await settleRecordings(
-        in: devices.phone, recordStore: { (offline, devices.phoneStore) }, transcribe: { _ in .text(Sensitive("録音した")) })
+        in: devices.phone, recordStore: { (offline, devices.phoneStore) }, transcribe: { _ in .text(Sensitive("録音した")) },
+        tell: { devices.told.append($0) })
 
     #expect(first.isEmpty)
     #expect(devices.phone.hasAudio(recording.id))
 
     let outcomes = await devices.settle()
+    _ = devices.deliver(outcomes)
 
     #expect(outcomes == [.written(id: recording.id)])
     #expect(devices.audioFiles().isEmpty)
@@ -325,13 +338,11 @@ func recordingDeliveredTwice() async throws {
     let devices = try Devices()
     let shown = try await devices.start()
     let recording = try devices.record(shown: shown)
-    // iPhone に届いたことを Watch が確かめる前に、同じ録音をもう一度送った
-    let resent = devices.inbox.appending(path: UUID().uuidString)
-    try FileManager.default.copyItem(at: devices.watch.audioURL(of: recording.id), to: resent)
 
     try devices.transfer()
     let first = await devices.settle()
-    try devices.phone.adopt(recording, audio: resent)
+    // 結果が Watch に届く前に、Watch がつながり直して同じ録音を送り直した
+    try devices.transfer()
     let second = await devices.settle()
     let notices = devices.deliver(first + second)
 
@@ -340,6 +351,67 @@ func recordingDeliveredTwice() async throws {
     #expect(notices.isEmpty)
     #expect(try await devices.entries().count == 1)
     #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("文字にしているあいだに同じ録音がまた届いても、文字にしている音声を消さず、記入は1件")
+@MainActor
+func recordingArrivesAgainWhileTranscribing() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    try devices.transfer()
+    var readable = false
+
+    let outcomes = await devices.settle { audio in
+        try? devices.arrive(recording)
+        readable = FileManager.default.fileExists(atPath: audio.path(percentEncoded: false))
+        return .text(Sensitive("録音した"))
+    }
+
+    #expect(readable)
+    #expect(outcomes == [.written(id: recording.id)])
+    #expect(try await devices.entries().count == 1)
+    #expect(devices.phone.recordings().isEmpty)
+}
+
+@Test("iPhone が届いた録音を置けなかったら、Watch は音声を残し、つながり直して送り直すと記入になる")
+@MainActor
+func recordingLostOnPhoneIsResent() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    // 転送は終わったが、iPhone は受け取り口から移せなかった（WatchConnectivity が受け取り口のファイルを消した）
+
+    let first = await devices.settle()
+
+    #expect(first.isEmpty)
+    #expect(devices.watch.toSend().map(\.id) == [recording.id])
+
+    try devices.transfer()
+    let outcomes = await devices.settle()
+    _ = devices.deliver(outcomes)
+
+    #expect(outcomes == [.written(id: recording.id)])
+    #expect(devices.watch.recordings().isEmpty)
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("iPhone は録音の結果を Watch に返してから、置いている音声を消す")
+@MainActor
+func outcomeIsToldBeforeAudioIsRemoved() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    try devices.transfer()
+    var heldWhenTold: [Bool] = []
+
+    await settleRecordings(
+        in: devices.phone, recordStore: { (devices.backend, devices.phoneStore) },
+        transcribe: { _ in .text(Sensitive("録音した")) },
+        tell: { heldWhenTold.append(devices.phone.hasAudio($0.id)) })
+
+    #expect(heldWhenTold == [true])
+    #expect(!devices.phone.hasAudio(recording.id))
 }
 
 @Test("録音は最後に受け取ったスナップショットがセッション中のときだけ始められ、そのセッションと記録先と、記録先の時刻の見積もりを添える")

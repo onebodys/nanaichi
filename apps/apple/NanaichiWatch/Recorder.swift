@@ -33,18 +33,22 @@ final class MicrophoneRecorder: Recorder {
             AVNumberOfChannelsKey: 1,
             AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
         ]
+        let session = AVAudioSession.sharedInstance()
         do {
-            let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .default)
+            // 録音しているあいだもフェーズの切り替わりを振動で知らせる（既定では、録音のあいだは振動を鳴らさない）
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
             let recorder = try AVAudioRecorder(url: url, settings: settings)
             // 録音の画面が 60 秒で止めて送る。画面が止められなかったときも、少し過ぎたら録音を止める
-            guard recorder.record(forDuration: TimeInterval(recordingLimitSeconds + 1)) else { return false }
-            self.recorder = recorder
-            return true
-        } catch {
-            return false
-        }
+            if recorder.record(forDuration: TimeInterval(recordingLimitSeconds + 1)) {
+                self.recorder = recorder
+                return true
+            }
+        } catch {}
+        // 始められなかったら、録音のための音声のセッションを残さない（残すとほかの音を止めたままになる）
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        return false
     }
 
     func stop() {

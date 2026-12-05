@@ -9,9 +9,11 @@ import NanaichiPresentation
 // ファイルのメタデータに入れる。iPhone は届いた録音を文字にして記入にし、記入にした・断ったという結果（`RecordingOutcome`）を
 // `transferUserInfo` で返す。これも Watch のアプリが動いていないあいだは OS が預かり、次に動いたときに届く。
 //
-// - Watch は録音を `RecordingFolder` に置き、iPhone に届いたと確かめたら音声だけを消す。添える情報は結果が届くまで残し、
-//   録音ボタンの印に数える（記入になるか断られるまで、記入になっていない録音として数える）
-// - iPhone は届いた録音を `RecordingFolder` に移し、文字にして記入にしたら（断ったときも）音声ごと消す。
+// - Watch は録音を `RecordingFolder` に置き、iPhone から結果が届くまで音声ごと残す。転送が終わっても、iPhone が録音を
+//   置けたとは限らない（移せなかった・アプリを入れ直した）ので、iPhone とつながるたびに送り直す。結果が届くまでは、
+//   記入になっていない録音として録音ボタンの印に数える
+// - iPhone は届いた録音を `RecordingFolder` に移す。同じ録音をもう置いていれば、届いたものは捨てる（文字にしている音声を消さない）。
+//   文字にして記入にしたら（断ったときも）、結果を Watch に返してから音声ごと消す。
 //   文字にできなかった・記録先に届かなかったものは残し、あとで文字にし直す
 
 extension WatchLinkCoding {
@@ -133,13 +135,21 @@ public struct RecordingFolder: Sendable {
         try WatchLinkCoding.encode(recording).write(to: infoURL(of: recording.id), options: .atomic)
     }
 
-    /// 届いた音声 `audio` をこのフォルダに移して、録音を置く（iPhone）。同じ録音がまた届いたら置き換える
+    /// 届いた音声 `audio` をこのフォルダに移して、録音を置く（iPhone）。同じ録音をもう置いていれば何もしない
+    /// （Watch は結果が届くまで送り直すので、文字にしているあいだに同じ録音が届くことがある。置いている音声を消すと、
+    /// 文字にする途中で音声を読めなくなる）。途中まで置いた録音（音声だけ・添える情報だけ）は置き直す
     public func adopt(_ recording: WatchRecording, audio: URL) throws {
+        guard !holds(recording.id) else { return }
         try prepare()
         let destination = audioURL(of: recording.id)
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: audio, to: destination)
         try keep(recording)
+    }
+
+    /// 録音 `id` の音声と添える情報の両方を置いている
+    func holds(_ id: JournalEntryId) -> Bool {
+        hasAudio(id) && FileManager.default.fileExists(atPath: infoURL(of: id).path(percentEncoded: false))
     }
 
     /// 置いている録音を、録音した順に
@@ -172,14 +182,9 @@ public struct RecordingFolder: Sendable {
 // MARK: - Watch
 
 extension RecordingFolder {
-    /// iPhone に送る録音。音声が残っている（iPhone に届いたと確かめていない）もの
+    /// iPhone に送る録音。結果が届いていない（音声が残っている）もの
     public func toSend() -> [WatchRecording] {
         recordings().filter { hasAudio($0.id) }
-    }
-
-    /// 録音 `id` が iPhone に届いた。音声を消し、結果が届くまで録音は数に残す
-    public func delivered(_ id: JournalEntryId) {
-        removeAudio(of: id)
     }
 
     /// iPhone から結果が届いた。録音を消し、断られたなら知らせる理由を返す。
@@ -195,23 +200,26 @@ extension RecordingFolder {
 // MARK: - iPhone
 
 /// iPhone が置いている録音を、録音した順に文字にして、いまの記録先に記入として書く（`writeWatchRecording`）。
-/// 記入にした・断ったものは音声ごと消し、Watch に返す結果を返す。文字にできなかった・記録先に届かなかったものは残し、
-/// 次に呼んだときに文字にし直す。
+/// 記入にした・断ったものは、結果を `tell` で Watch に返してから音声ごと消し、返した結果を返す。返す前に消すと、
+/// そのあいだにアプリが止められたとき結果を返せなくなる（返したあとに止められたら、次に呼んだときに同じ結果をもう一度返す）。
+/// 文字にできなかった・記録先に届かなかったものは残し、次に呼んだときに文字にし直す。
 ///
 /// - `recordStore` はいまの記録先とその印。文字にするあいだにログイン・ログアウトすることがあるので、書く直前にも読み直す
 /// - 録音したときの記録先がいまのものと違えば、文字にせずに断る（Issue #74）。セッションが終わっていたかは記録先が書くときに
 ///   決めるので、その断りは文字にしたあとになる。そのときも本文は書かずに捨てる
 /// - `transcribe` は音声のファイルを端末の中で文字にする
 @MainActor
+@discardableResult
 public func settleRecordings(
     in folder: RecordingFolder, recordStore: () -> (any Backend, RecordStoreId),
-    transcribe: (URL) async -> Transcription
+    transcribe: (URL) async -> Transcription, tell: (RecordingOutcome) -> Void
 ) async -> [RecordingOutcome] {
     var outcomes: [RecordingOutcome] = []
     for recording in folder.recordings() {
         guard let outcome = await settle(recording, in: folder, recordStore: recordStore, transcribe: transcribe) else {
             continue
         }
+        tell(outcome)
         folder.remove(recording.id)
         outcomes.append(outcome)
     }
