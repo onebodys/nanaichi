@@ -6,7 +6,7 @@ import { storageFailedMessageOf } from "./storage-failed-text.ts";
 
 /**
  * ToDo の設定の読み込みの様子。
- * `Unavailable` はこの端末の記録先で、ToDo を使えない（アカウントでだけ使える、ADR 0026）
+ * `Unavailable` は ToDo を使えない。この端末の記録先（アカウントでだけ使える、ADR 0026）か、ToDo の機能フラグがオフ（ADR 0038）
  */
 export type TaskSettingView =
   | Readonly<{ kind: "Unavailable" }>

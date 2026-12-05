@@ -13,6 +13,7 @@ import { Timeline } from "../domain/timeline.ts";
 import {
   checkSignedIn,
   createImportApi,
+  getTaskFlag,
   createRemoteBackend,
   requestAccountDeletion,
 } from "./remote-backend.ts";
@@ -673,6 +674,61 @@ describe("ログインが続いているかの確認（GET /api/me、Issue #170�
     });
 
     expect(paths).toEqual(["/api/me"]);
+  });
+});
+
+describe("ToDo の機能フラグ（GET /api/me の features.tasks、ADR 0038）", () => {
+  test("features.tasks が真ならオン、偽ならオフ", async () => {
+    const onSignedOut = vi.fn();
+    const answering = (tasks: boolean) => async () =>
+      jsonResponse(200, { user: { id: "u1" }, features: { tasks } });
+
+    expect(await getTaskFlag({ fetchApi: answering(true), onSignedOut })).toEqual({ kind: "On" });
+    expect(await getTaskFlag({ fetchApi: answering(false), onSignedOut })).toEqual({
+      kind: "Off",
+    });
+  });
+
+  test("読むのは /api/me", async () => {
+    const paths: Array<string> = [];
+
+    await getTaskFlag({
+      fetchApi: async (path) => {
+        paths.push(path);
+        return jsonResponse(200, { user: { id: "u1" }, features: { tasks: true } });
+      },
+      onSignedOut: vi.fn(),
+    });
+
+    expect(paths).toEqual(["/api/me"]);
+  });
+
+  test.each([
+    [
+      "features のない応答（欄を足す前のサーバー）",
+      async () => jsonResponse(200, { user: { id: "u1" } }),
+    ],
+    [
+      "サーバーの障害（503、本文が JSON でない）",
+      async () => new Response("unavailable", { status: 503 }),
+    ],
+    [
+      "通じない",
+      async (): Promise<Response> => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])("%sなら、オフとして ToDo を出さない", async (_, fetchApi) => {
+    expect(await getTaskFlag({ fetchApi, onSignedOut: vi.fn() })).toEqual({ kind: "Off" });
+  });
+
+  test("ログインが切れていたら、オフとし、ログインが切れたと知らせる", async () => {
+    const onSignedOut = vi.fn();
+
+    expect(await getTaskFlag({ fetchApi: unauthenticatedFetch, onSignedOut })).toEqual({
+      kind: "Off",
+    });
+    expect(onSignedOut).toHaveBeenCalledOnce();
   });
 });
 

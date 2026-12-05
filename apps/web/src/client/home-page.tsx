@@ -81,7 +81,7 @@ export const HomePage = ({
   stats,
 }: Readonly<{
   attachedTagsKey: AttachedTagsKey;
-  /** タスクの API。アカウントの記録先でだけ渡る（ADR 0026） */
+  /** タスクの API。アカウントの記録先で、ToDo の機能フラグがオンの人にだけ渡る（ADR 0026・0038） */
   taskApi: TaskApi | undefined;
   /** 設定画面を重ねて開いているか。開閉は URL（`?settings=open`）で持ち、ブラウザの戻るで閉じられる */
   settings: Readonly<{ open: boolean; show: () => void; close: () => void }>;
@@ -97,7 +97,7 @@ export const HomePage = ({
   const [phaseAlert] = useState(createPhaseAlert);
   const timer = useSessionTimer(phaseAlert);
   const tags = useTags();
-  // タスクはアカウントの記録先でだけ使える（ADR 0026）。この端末の記録先では API も画面もない
+  // タスクはアカウントの記録先で、ToDo の機能フラグがオンの人だけが使える（ADR 0026・0038）。ほかの人には API も画面もない
   const tasks = useTasks(taskApi);
   // ToDo はアカウントの設定で有効にしたときだけ出す。無効の間もタスクは消さず、有効に戻すと現れる（ADR 0027）
   const taskSetting = useTaskSetting(taskApi);

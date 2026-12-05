@@ -23,7 +23,7 @@ import {
   type RecordStoreUnknown,
 } from "./record-store.ts";
 import { RecordStoreUnknownPage } from "./record-store-unknown-page.tsx";
-import { createRemoteBackend } from "./remote-backend.ts";
+import { createRemoteBackend, getTaskFlag } from "./remote-backend.ts";
 import { createTaskApi, type TaskApi } from "./task-api.ts";
 import { ImportProvider } from "./use-import.ts";
 
@@ -43,19 +43,34 @@ const createBackendFor = async (recordStore: RecordStore): Promise<Backend> => {
   }
 };
 
+/** タスクはアカウントの記録先で（ADR 0026）、ToDo の機能フラグがオンの人だけが使える（ADR 0038） */
+const createTaskApiFor = async (recordStore: RecordStore): Promise<TaskApi | undefined> => {
+  switch (recordStore.kind) {
+    case "Device":
+      return undefined;
+    case "Account": {
+      const taskFlag = await getTaskFlag({ onSignedOut: redirectToLogin });
+      switch (taskFlag.kind) {
+        case "On":
+          return createTaskApi({ onSignedOut: redirectToLogin });
+        case "Off":
+          return undefined;
+      }
+    }
+  }
+};
+
 const prepareHome = async (): Promise<HomeSetup> => {
   const resolved = await resolveRecordStore();
   if (Result.isFailure(resolved)) {
     return resolved;
   }
   const recordStore = resolved.value;
-  return Result.succeed({
-    recordStore,
-    backend: await createBackendFor(recordStore),
-    // タスクはアカウントの記録先でだけ使える（ADR 0026）
-    taskApi:
-      recordStore.kind === "Account" ? createTaskApi({ onSignedOut: redirectToLogin }) : undefined,
-  });
+  const [backend, taskApi] = await Promise.all([
+    createBackendFor(recordStore),
+    createTaskApiFor(recordStore),
+  ]);
+  return Result.succeed({ recordStore, backend, taskApi });
 };
 
 /**

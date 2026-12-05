@@ -14,6 +14,7 @@ import {
 import { SessionSnapshotJsonSchema } from "../domain/session.ts";
 import { SignedInUserJsonSchema } from "../domain/signed-in-user.ts";
 import { StatsReportJsonSchema } from "../domain/stats.ts";
+import { TaskFlag } from "../domain/task-flag.ts";
 import { DeletedTagJsonSchema, TagListJsonSchema, TagUsageListJsonSchema } from "../domain/tag.ts";
 import { TaggedEntriesPageJsonSchema } from "../domain/tagged-entries.ts";
 import { TimelinePageJsonSchema } from "../domain/timeline.ts";
@@ -132,6 +133,18 @@ export const checkSignedIn = async (fetchApi: Fetch): Promise<SignInCheck> => {
     result.error.code === "UNAUTHENTICATED"
     ? { kind: "SignedOut" }
     : { kind: "NotSignedOut" };
+};
+
+/**
+ * ログインしている人の ToDo の機能フラグ（`GET /api/me` の `features.tasks`、ADR 0038）。
+ * 確かめられなければ（通じない・応答の形が違う）オフとし、ToDo を出さない。ページを読み込み直せば確かめ直す
+ */
+export const getTaskFlag = async ({
+  fetchApi = browserFetch,
+  onSignedOut,
+}: Readonly<{ fetchApi?: Fetch; onSignedOut: () => void }>): Promise<TaskFlag> => {
+  const result = await requestApi(fetchApi, onSignedOut)("/api/me", SignedInUserJsonSchema);
+  return Result.isSuccess(result) ? result.value.features.tasks : TaskFlag.off;
 };
 
 /**
