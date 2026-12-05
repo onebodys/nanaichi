@@ -58,7 +58,7 @@ export const signInAs = async (
 };
 
 /**
- * テストでのレート制限（ADR 0018）。miniflare の本物のレート制限は、窓が実時間の区切りで、テストから時計を動かせない。
+ * テストでのレート制限（ADR 0018・0038）。miniflare の本物のレート制限は、窓が実時間の区切りで、テストから時計を動かせない。
  * マシンが混むと、使い切るまでのあいだに区切りをまたいで数が 0 に戻ったり、使い切るのが時間の上限に間に合わなかったりして、
  * 負荷しだいで結果が変わる（Issue #92）。そこで、時刻を見ずに数だけで決める偽物に差し替える。
  * 上限はテストが `limitRequestsTo` で決め、決めていないテストでは常に通す（auth-test-harness.ts と同じ）。
@@ -67,18 +67,19 @@ export const signInAs = async (
  */
 const rateLimit = {
   limit: Number.POSITIVE_INFINITY,
-  /** 制限の種類とキーごとの、通した回数 */
+  /** 制限の種類とキーごとの、数えた量（`delta` の合計） */
   counts: new Map<string, number>(),
 };
 
+/** 本物と同じく、数えた量が上限に届くまでは通し、通したら `delta`（既定は 1）を足す。足して上限を超えても、その回は通る */
 const fakeRateLimiter = (name: string): RateLimit => ({
-  limit: async ({ key }) => {
+  limit: async ({ key, delta = 1 }) => {
     const counted = `${name}:${key}`;
-    const passed = rateLimit.counts.get(counted) ?? 0;
-    if (passed >= rateLimit.limit) {
+    const used = rateLimit.counts.get(counted) ?? 0;
+    if (used >= rateLimit.limit) {
       return { success: false };
     }
-    rateLimit.counts.set(counted, passed + 1);
+    rateLimit.counts.set(counted, used + delta);
     return { success: true };
   },
 });
@@ -87,6 +88,7 @@ const testEnv: Env = {
   ...env,
   USER_RATE_LIMITER: fakeRateLimiter("user"),
   NATIVE_AUTH_RATE_LIMITER: fakeRateLimiter("native-auth"),
+  SIGN_IN_RATE_LIMITER: fakeRateLimiter("sign-in"),
 };
 
 /** このテストのあいだ、レート制限の上限を、制限の種類とキーごとに `limit` 回にする。`afterEach` の `resetStorage` で戻る */

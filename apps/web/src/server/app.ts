@@ -6,7 +6,7 @@ import { type AppEnv, sessionOf } from "./hono-context.ts";
 import { journalRoutes } from "./journal-routes.ts";
 import { mcpRoutes } from "./mcp-routes.ts";
 import { nativeAuthRoutes } from "./native-auth-routes.ts";
-import { limitRequestsPerUser } from "./rate-limit.ts";
+import { limitRequestsPerUser, limitSignInPerClient } from "./rate-limit.ts";
 import { requireSession } from "./require-session.ts";
 import { sessionRoutes } from "./session-routes.ts";
 import { syncRoutes } from "./sync-routes.ts";
@@ -33,6 +33,12 @@ const api = new Hono<AppEnv>();
 
 // 認証不要。ヘルスチェックと、ログインの入口である Better Auth 本体。
 api.get("/health", (c) => c.json({ status: "ok" }));
+// ログイン前の入口は、誰でも呼べて1回ごとに D1 に書くので、接続元の IP ごとに数える（ADR 0038）。
+// 動的クライアント登録のパスは @better-auth/oauth-provider の `registerOAuthClient`。
+// `get-session` などログイン後に何度も呼ぶ経路と `/.well-known/*` は数えない
+api.use("/auth/sign-in/*", limitSignInPerClient);
+api.use("/auth/callback/*", limitSignInPerClient);
+api.use("/auth/oauth2/register", limitSignInPerClient);
 api.all("/auth/*", (c) => authFor(c).handler(c.req.raw));
 // MCP サーバー。画面のセッションではなく OAuth のアクセストークンで守る（mcp-routes.ts）
 api.route("/", mcpRoutes);

@@ -39,3 +39,12 @@ test("プレビューの Worker はバインディングを持たず、本番の
   expect(rawConfig.name).toBe("nanaichi-preview");
   expect(rawConfig.assets).not.toHaveProperty("binding");
 });
+
+test("レート制限は、ユーザーごとに10秒100回、ネイティブアプリのログインとログイン前の入口は IP ごとに60秒10回と20回（ADR 0018・0029・0038）", () => {
+  // rate-limit.ts の Retry-After と rate-limit.workers.test.ts の上限は、この値に合わせている
+  expect(config.ratelimits).toEqual([
+    { name: "USER_RATE_LIMITER", namespace_id: "1001", simple: { limit: 100, period: 10 } },
+    { name: "NATIVE_AUTH_RATE_LIMITER", namespace_id: "1002", simple: { limit: 10, period: 60 } },
+    { name: "SIGN_IN_RATE_LIMITER", namespace_id: "1003", simple: { limit: 20, period: 60 } },
+  ]);
+});
