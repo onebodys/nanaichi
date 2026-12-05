@@ -29,6 +29,8 @@ public enum ApiErrorCode: String, CaseIterable, Codable, Sendable {
     case tagNotFound = "TAG_NOT_FOUND"
     /// タスクが記録されていない（404、ADR 0026）
     case taskNotFound = "TASK_NOT_FOUND"
+    /// ToDo の機能フラグがオフの人の、タスクの API と ToDo の設定を有効にする変更（403、ADR 0038）
+    case taskFlagOff = "TASK_FLAG_OFF"
     /// `GET /api/ws` に WebSocket の Upgrade がない（426、ADR 0012）
     case websocketUpgradeRequired = "WEBSOCKET_UPGRADE_REQUIRED"
     /// `GET /api/ws` の Origin がこのアプリと違う（403、ADR 0012）
