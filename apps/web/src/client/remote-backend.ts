@@ -12,12 +12,18 @@ import {
   JournalCalendarJsonSchema,
 } from "../domain/journal-calendar.ts";
 import { SessionSnapshotJsonSchema } from "../domain/session.ts";
+import { SignedInUserJsonSchema } from "../domain/signed-in-user.ts";
 import { StatsReportJsonSchema } from "../domain/stats.ts";
 import { DeletedTagJsonSchema, TagListJsonSchema, TagUsageListJsonSchema } from "../domain/tag.ts";
 import { TaggedEntriesPageJsonSchema } from "../domain/tagged-entries.ts";
 import { TimelinePageJsonSchema } from "../domain/timeline.ts";
 import type { Backend, BackendError } from "../domain/backend.ts";
-import { connectSync, openBrowserSocket, type OpenSyncSocket } from "./sync-connection.ts";
+import {
+  connectSync,
+  openBrowserSocket,
+  type OpenSyncSocket,
+  type SignInCheck,
+} from "./sync-connection.ts";
 
 export type Fetch = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -116,6 +122,19 @@ const syncUrl = (): string => {
 };
 
 /**
+ * 同期の接続が断られたとき、ログインが続いているかを `GET /api/me` で確かめる（Issue #170）。
+ * `onSignedOut` は同期の接続が、閉じていないことを確かめてから呼ぶので、ここでは呼ばない
+ */
+export const checkSignedIn = async (fetchApi: Fetch): Promise<SignInCheck> => {
+  const result = await requestApi(fetchApi, () => undefined)("/api/me", SignedInUserJsonSchema);
+  return Result.isFailure(result) &&
+    result.error.kind === "Rejected" &&
+    result.error.code === "UNAUTHENTICATED"
+    ? { kind: "SignedOut" }
+    : { kind: "NotSignedOut" };
+};
+
+/**
  * SPA と API は同じ origin なので、ログインの cookie はそのまま送られる。
  */
 export const createRemoteBackend = ({
@@ -179,7 +198,11 @@ export const createRemoteBackend = ({
     getAdvanceMode: () => request("/api/settings/advance-mode", AdvanceModeJsonSchema),
     changeAdvanceMode: (mode) =>
       request("/api/settings/advance-mode", AdvanceModeJsonSchema, sendJson("PUT", mode)),
-    subscribe: (handlers) => connectSync(handlers, openSocket ?? openBrowserSocket(syncUrl())),
+    subscribe: (handlers) =>
+      connectSync(handlers, openSocket ?? openBrowserSocket(syncUrl()), {
+        check: () => checkSignedIn(fetchApi),
+        onSignedOut,
+      }),
   };
 };
 

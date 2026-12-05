@@ -123,7 +123,7 @@ TLC の出力を `/statechart` スキルで読む。不変条件の違反はい�
 
 ## 対象のコードと同期したコミット
 
-モデルが対象のコードを正しく写していることを、最後に確かめたコミット: **3d0fbfe**
+モデルが対象のコードを正しく写していることを、最後に確かめたコミット: **8b856ea**
 
 対象:
 
@@ -135,7 +135,7 @@ TLC の出力を `/statechart` スキルで読む。不変条件の違反はい�
 対象が変わったか見るには次を走らせる。
 
 ```sh
-git log --oneline 3d0fbfe..HEAD -- apps/web/src/server/user-do.ts apps/web/src/workflows/auto-end-session.ts apps/web/src/workflows/start-session.ts apps/web/src/workflows/operate-session.ts apps/web/src/workflows/write-journal-entry.ts apps/web/src/workflows/change-advance-mode.ts apps/web/src/server/auto-end-trace.workers.test.ts
+git log --oneline 8b856ea..HEAD -- apps/web/src/server/user-do.ts apps/web/src/workflows/auto-end-session.ts apps/web/src/workflows/start-session.ts apps/web/src/workflows/operate-session.ts apps/web/src/workflows/write-journal-entry.ts apps/web/src/workflows/change-advance-mode.ts apps/web/src/server/auto-end-trace.workers.test.ts
 ```
 
 何か出たら、変更を読んで次を確かめる。`#run` に await が入っていないか、`#run` を通らない入口が増えていないか、`settleAutoEnd` が返す予定と `#applySchedule` の扱いが `ScheduleOf`・`AlarmAfter` と合っているか、ワークフローが記録するか断るかが `Apply` と合っているか。

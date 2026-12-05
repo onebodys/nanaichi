@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import { AdvanceMode } from "../domain/advance-mode.ts";
@@ -10,9 +10,15 @@ import { Stats } from "../domain/stats.ts";
 import { TagName } from "../domain/tag.ts";
 import { TaggedEntries } from "../domain/tagged-entries.ts";
 import { Timeline } from "../domain/timeline.ts";
-import { createImportApi, createRemoteBackend, requestAccountDeletion } from "./remote-backend.ts";
+import {
+  checkSignedIn,
+  createImportApi,
+  createRemoteBackend,
+  requestAccountDeletion,
+} from "./remote-backend.ts";
 import { ImportBatch } from "../domain/import.ts";
 import type { OpenSyncSocket } from "./sync-connection.ts";
+import { ACCOUNT_DELETED_CLOSE_CODE } from "../domain/deleted-account.ts";
 import { SyncMessage } from "../domain/sync-message.ts";
 
 const revision = v.parse(Revision.schema, 1);
@@ -26,6 +32,11 @@ const started = Session.start(
   at(0),
   [],
 );
+
+const jsonResponse = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const unauthenticatedFetch = async () => jsonResponse(401, { error: "UNAUTHENTICATED" });
 
 /** サーバーと同じく、本文を JSON にして返す fetch。呼ばれたパスとリクエストを記録する */
 const respondWith = (status: number, body: unknown) => {
@@ -555,6 +566,113 @@ describe("同期メッセージの購読", () => {
     expect(onConnected).toHaveBeenCalledTimes(1);
     expect(received).toEqual([message]);
     subscription.close();
+  });
+
+  /** 開いた WebSocket を数えて閉じられるようにし、`/api/me` に `answer` で答える */
+  const subscribeAnswering = (answer: () => Promise<Response>) => {
+    const sockets: Array<{ open: () => void; close: (code: number) => void }> = [];
+    const openSocket: OpenSyncSocket = ({ onOpen, onClose }) => {
+      sockets.push({ open: onOpen, close: onClose });
+      return { send: () => undefined, close: () => undefined };
+    };
+    const latest = () => {
+      const socket = sockets.at(-1);
+      if (socket === undefined) {
+        throw new Error("まだ開いていない");
+      }
+      return socket;
+    };
+    const paths: Array<string> = [];
+    const onSignedOut = vi.fn<() => void>();
+    const backend = createRemoteBackend({
+      fetchApi: async (path) => {
+        paths.push(path);
+        return answer();
+      },
+      openSocket,
+      onSignedOut,
+    });
+    const subscription = backend.subscribe({ onConnected: () => undefined, onMessage: () => {} });
+    return { sockets, latest, paths, onSignedOut, subscription };
+  };
+
+  const unauthenticated = async () => jsonResponse(401, { error: "UNAUTHENTICATED" });
+
+  describe("同期の接続が断られたときの確認（Issue #170）", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    test("アカウントの削除で閉じられ、/api/me が 401 なら、ログインが切れたことを知らせ、もう繋ぎ直さない", async () => {
+      const sync = subscribeAnswering(unauthenticated);
+      sync.latest().open();
+
+      sync.latest().close(ACCOUNT_DELETED_CLOSE_CODE);
+
+      expect(sync.paths).toEqual(["/api/me"]);
+      await vi.waitFor(() => expect(sync.onSignedOut).toHaveBeenCalledTimes(1));
+      vi.advanceTimersByTime(60_000);
+      expect(sync.sockets).toHaveLength(1);
+    });
+
+    test("繋がる前に切れ（ハンドシェイクで断られ）、/api/me が 401 なら、ログインが切れたことを知らせる", async () => {
+      const sync = subscribeAnswering(unauthenticated);
+
+      sync.latest().close(1006);
+
+      expect(sync.paths).toEqual(["/api/me"]);
+      await vi.waitFor(() => expect(sync.onSignedOut).toHaveBeenCalledTimes(1));
+    });
+
+    test("繋がったあとのふつうの切断では、/api/me を確かめずに繋ぎ直す", () => {
+      const sync = subscribeAnswering(unauthenticated);
+      sync.latest().open();
+
+      sync.latest().close(1006);
+      vi.advanceTimersByTime(1000);
+
+      expect(sync.paths).toEqual([]);
+      expect(sync.sockets).toHaveLength(2);
+      sync.subscription.close();
+    });
+  });
+});
+
+describe("ログインが続いているかの確認（GET /api/me、Issue #170）", () => {
+  test("401 なら、ログインが切れていた", async () => {
+    expect(await checkSignedIn(unauthenticatedFetch)).toEqual({ kind: "SignedOut" });
+  });
+
+  test.each([
+    ["ログインが続いている（200）", async () => jsonResponse(200, { user: { id: "u1" } })],
+    [
+      "サーバーの障害（503、本文が JSON でない）",
+      async () => new Response("unavailable", { status: 503 }),
+    ],
+    ["ほかの理由で断られた（429）", async () => jsonResponse(429, { error: "RATE_LIMITED" })],
+    [
+      "通じない",
+      async (): Promise<Response> => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])("%sなら、ログインが切れたとは言えない", async (_, fetchApi) => {
+    expect(await checkSignedIn(fetchApi)).toEqual({ kind: "NotSignedOut" });
+  });
+
+  test("確かめるのは /api/me", async () => {
+    const paths: Array<string> = [];
+
+    await checkSignedIn(async (path) => {
+      paths.push(path);
+      return jsonResponse(200, { user: { id: "u1" } });
+    });
+
+    expect(paths).toEqual(["/api/me"]);
   });
 });
 

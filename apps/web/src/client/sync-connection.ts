@@ -1,4 +1,5 @@
 import type { SyncConnection, SyncHandlers } from "../domain/backend.ts";
+import { ACCOUNT_DELETED_CLOSE_CODE } from "../domain/deleted-account.ts";
 import { SyncMessage } from "../domain/sync-message.ts";
 
 /**
@@ -8,6 +9,11 @@ import { SyncMessage } from "../domain/sync-message.ts";
  *   画面はここでスナップショットとタイムラインを読み込み直す
  * - 届いた同期メッセージはスキーマで検証してから `onMessage` に渡す。合わないものは捨てる
  * - 切れたら、間隔を延ばしながら（最大30秒）繋ぎ直す
+ * - アカウントの削除で閉じられたとき（`ACCOUNT_DELETED_CLOSE_CODE`）と、繋がる前に切れたとき（ハンドシェイクで
+ *   断られたか、届かなかった）は、繋ぎ直しを待ちながら、ログインが続いているかを確かめる。ブラウザの WebSocket は
+ *   ハンドシェイクのステータスを読めないので、削除したアカウントの 401 はほかの通信で知る（Issue #170）。
+ *   切れていれば繋ぎ直しをやめて `onSignedOut` を呼ぶ。確かめている間は重ねて確かめない。
+ *   繋がったあとのふつうの切断では確かめない
  * - スリープなどで切れたことに気づけない接続を見つけるため、一定間隔で `ping` を送り、
  *   `pong` が返らなければ切って繋ぎ直す
  */
@@ -28,7 +34,12 @@ type SyncSocket = Readonly<{
 
 /** WebSocket を開き、イベントを受け取る関数を登録する（テストで差し替える。画面では `openBrowserSocket`） */
 export type OpenSyncSocket = (
-  events: Readonly<{ onOpen: () => void; onMessage: (data: unknown) => void; onClose: () => void }>,
+  events: Readonly<{
+    onOpen: () => void;
+    onMessage: (data: unknown) => void;
+    /** `code` は閉じるコード。繋がる前に切れたときはブラウザが 1006 にする */
+    onClose: (code: number) => void;
+  }>,
 ) => SyncSocket;
 
 /** ブラウザの WebSocket で `url` に繋ぐ */
@@ -38,7 +49,7 @@ export const openBrowserSocket =
     const ws = new WebSocket(url);
     ws.addEventListener("open", onOpen);
     ws.addEventListener("message", (event) => onMessage(event.data));
-    ws.addEventListener("close", onClose);
+    ws.addEventListener("close", (event) => onClose(event.code));
     return { send: (data) => ws.send(data), close: () => ws.close() };
   };
 
@@ -51,8 +62,29 @@ type Phase =
   /** `close` を呼んだ。もう繋がない */
   | Readonly<{ kind: "Closed" }>;
 
-export const connectSync = (handlers: SyncHandlers, openSocket: OpenSyncSocket): SyncConnection => {
+/** ログインが続いているかを確かめた結果 */
+export type SignInCheck =
+  /** ログインが切れていた（401） */
+  | Readonly<{ kind: "SignedOut" }>
+  /** 切れているとは言えない（続いていた、通じなかった、ほかの失敗） */
+  | Readonly<{ kind: "NotSignedOut" }>;
+
+/** ログインが切れていないかを確かめる窓口 */
+export type SignInWatch = Readonly<{
+  /** `GET /api/me` で確かめる */
+  check: () => Promise<SignInCheck>;
+  /** 切れていたとき、繋ぎ直しをやめたあとに呼ぶ。`close` したあとに分かったときは呼ばない */
+  onSignedOut: () => void;
+}>;
+
+export const connectSync = (
+  handlers: SyncHandlers,
+  openSocket: OpenSyncSocket,
+  signIn: SignInWatch,
+): SyncConnection => {
   let phase: Phase;
+  /** ログインが続いているかを確かめている */
+  let checking = false;
   /** 続けて失敗した回数。繋がったら 0 に戻す */
   let failures = 0;
   let pingTimer: ReturnType<typeof setInterval> | undefined;
@@ -117,15 +149,54 @@ export const connectSync = (handlers: SyncHandlers, openSocket: OpenSyncSocket):
           handlers.onMessage(message);
         }
       },
-      onClose: () => {
+      onClose: (code) => {
         if (!isCurrent(socket)) {
           return;
         }
+        const suspectSignedOut = code === ACCOUNT_DELETED_CLOSE_CODE || phase.kind === "Connecting";
         stopHeartbeat();
         scheduleReconnect();
+        if (suspectSignedOut) {
+          void confirmSignedIn();
+        }
       },
     });
     phase = { kind: "Connecting", socket };
+  }
+
+  const close = () => {
+    switch (phase.kind) {
+      case "Waiting":
+        clearTimeout(phase.timer);
+        break;
+      case "Connecting":
+      case "Open":
+        discard(phase.socket);
+        break;
+      case "Closed":
+        break;
+    }
+    phase = { kind: "Closed" };
+  };
+
+  async function confirmSignedIn() {
+    if (checking) {
+      return;
+    }
+    checking = true;
+    const result = await signIn.check();
+    checking = false;
+    if (phase.kind === "Closed") {
+      return;
+    }
+    switch (result.kind) {
+      case "SignedOut":
+        close();
+        signIn.onSignedOut();
+        return;
+      case "NotSignedOut":
+        return;
+    }
   }
 
   connect();
@@ -146,19 +217,6 @@ export const connectSync = (handlers: SyncHandlers, openSocket: OpenSyncSocket):
           return;
       }
     },
-    close: () => {
-      switch (phase.kind) {
-        case "Waiting":
-          clearTimeout(phase.timer);
-          break;
-        case "Connecting":
-        case "Open":
-          discard(phase.socket);
-          break;
-        case "Closed":
-          break;
-      }
-      phase = { kind: "Closed" };
-    },
+    close,
   };
 };

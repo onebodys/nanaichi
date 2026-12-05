@@ -2,8 +2,9 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import * as v from "valibot";
-import { DeletedAccountJsonSchema } from "../domain/deleted-account.ts";
+import { ACCOUNT_DELETED_CLOSE_CODE, DeletedAccountJsonSchema } from "../domain/deleted-account.ts";
 import { SessionSnapshotJsonSchema } from "../domain/session.ts";
+import { SignedInUserJsonSchema } from "../domain/signed-in-user.ts";
 import { TaskListJsonSchema } from "../domain/task.ts";
 import { TaskSettingJsonSchema } from "../domain/task-setting.ts";
 import { TimelinePageJsonSchema } from "../domain/timeline.ts";
@@ -78,11 +79,10 @@ const signIn = async (provider: Provider, identity: Identity): Promise<Browser> 
   return browser;
 };
 
-const MeSchema = v.object({ user: v.object({ id: v.string() }) });
-
 const userIdOf = async (browser: Browser): Promise<string> => {
   const res = await browser.fetchFromPage("/api/me", { method: "GET" });
-  return v.parse(MeSchema, await res.json()).user.id;
+  // Web が同期の接続を断られたときに読むスキーマ（Issue #170）。実際の応答がこれに合うことも、ここで確かめる
+  return v.parse(SignedInUserJsonSchema, await res.json()).user.id;
 };
 
 /** 設定のアカウントの欄の「アカウントを削除」から「削除する」を押したところ */
@@ -246,7 +246,7 @@ describe("アカウントの削除", () => {
 
     expect(res.status).toBe(200);
     expect(v.parse(DeletedAccountJsonSchema, await res.json())).toEqual({ deleted: true });
-    expect(await sync.closed).toBe(1000);
+    expect(await sync.closed).toBe(ACCOUNT_DELETED_CLOSE_CODE);
     expect(await storageOf(userId)).toEqual({ tables: ["account_deleted"], alarm: null });
   });
 
