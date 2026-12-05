@@ -4,6 +4,7 @@ import { copyFile, mkdir } from "node:fs/promises";
 import { describe, test, type Browser } from "@e2e-dev/web";
 import { expect, type App, type Screen } from "e2e";
 import { advanceClock, installPageClock } from "./page-clock.ts";
+import { setTaskFlag } from "./task-flag.ts";
 
 /** 撮った画面の置き場所。scripts/screenshot-gallery.ts がここから一覧の HTML を作る */
 const SCREENSHOT_DIR = ".e2e/screenshots";
@@ -178,6 +179,9 @@ describe("主な画面のスクリーンショット", { serial: true, session: 
       await browser.setViewport({ width: viewport.width, height: viewport.height });
       await browser.addInitScript(installPageClock);
       await app.open("/");
+      // ToDo の設定が出るのは、ToDo の機能フラグがオンの人だけ（ADR 0038）。この人をオンにして開き直す
+      await setTaskFlag(browser, true);
+      await app.open("/");
       await endLeftoverSession(screen);
       // ToDo は設定で有効にしたときだけ出る（既定は無効）。手元の記録は残るので、まず無効にそろえて、従来の画面を撮る
       await setTaskSetting(screen, "Disabled");
@@ -246,6 +250,18 @@ describe("主な画面のスクリーンショット", { serial: true, session: 
       await shootPreviousSessionUnsentEntry(browser, screen, () =>
         shoot("10-前のセッションの送れなかった記入"),
       );
+
+      // ToDo の機能フラグがオフの人には、設定に ToDo の項目を出さない（ADR 0038）
+      await setTaskFlag(browser, false);
+      await app.open("/");
+      await screen.getByRole("button", { name: "設定" }).tap();
+      await expect(screen.getByRole("heading", { name: "設定", level: 1 })).toBeVisible();
+      await expect(screen.getByRole("heading", { name: "知らせ方" })).toBeVisible();
+      await expect(screen.getByRole("switch", { name: "ToDo を使う" })).toBeHidden();
+      await expect(screen.getByRole("heading", { name: "ToDo" })).toBeHidden();
+      await expect(screen.getByRole("button", { name: "ToDo" })).toBeHidden();
+      await shoot("11-設定-ToDo の機能フラグがオフ");
+      await screen.getByRole("button", { name: "タイマーに戻る" }).tap();
     });
   }
 });

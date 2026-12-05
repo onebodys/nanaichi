@@ -79,6 +79,11 @@ Apple のログインを出すなら、7章の4つ（`APPLE_*`）もまとめて
 pnpm cf d1 migrations apply nanaichi --remote
 ```
 
+### 機能フラグ（Cloudflare Flagship、ADR 0038）
+
+ToDo は、ToDo の機能フラグ（Flagship のフラグ `tasks`）がオンの人にだけ出す。app とフラグの作り方、オーナーのユーザー ID を
+ルールに入れる手順は ADR 0038 の「フラグを作り、オーナーを入れる手順」にある。ユーザー ID はリポジトリに書かない。
+
 ## 3. ローカル開発
 
 ```bash
@@ -86,6 +91,14 @@ cp apps/web/.dev.vars.example apps/web/.dev.vars   # 値を埋める
 pnpm cf d1 migrations apply nanaichi --local
 pnpm dev                                           # http://localhost:5173
 ```
+
+### ToDo をローカルで使うとき
+
+ToDo は ToDo の機能フラグがオンの人にだけ出る（ADR 0038）。開発サーバーの Flagship はローカルのフラグストアにつながり、
+空から始まるのでフラグはオフになる。ToDo を使うには、開発サーバーの Local Explorer（`http://localhost:5173/cdn-cgi/local/explorer/`）の
+Flagship の画面で、app `FLAGS`（wrangler.jsonc に `app_id` を入れたあとはその ID）にフラグ `tasks` を作り、
+`userId` が自分のユーザー ID（ログインした状態で `/api/me` の `user.id`）なら `on` を返すルールを足す。
+ページを読み込み直すと、設定に「ToDo」が出る。
 
 ### 判断モデル（Workers AI）をローカルで使うとき
 

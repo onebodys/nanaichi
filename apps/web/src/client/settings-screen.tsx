@@ -172,8 +172,8 @@ const AdvanceSection = ({ advanceMode }: Readonly<{ advanceMode: AdvanceModeStat
 };
 
 /**
- * ToDo の設定（GLOSSARY の「ToDo の設定」、ADR 0027）。アカウントの記録先でだけ出す。
- * この端末の記録先では ToDo 自体を使えないので、項目を出さない
+ * ToDo の設定（GLOSSARY の「ToDo の設定」、ADR 0027）。アカウントの記録先で、ToDo の機能フラグがオンの人にだけ出す。
+ * この端末の記録先とフラグがオフの人は ToDo 自体を使えないので、項目を出さない（ADR 0038）
  */
 const TaskSection = ({ taskSetting }: Readonly<{ taskSetting: TaskSettingState }>) => {
   const { view, errorMessage, change } = taskSetting;
@@ -745,10 +745,9 @@ export const SettingsScreen = ({
   timer: TimerView;
   close: () => void;
 }>) => {
-  const recordStore = useRecordStore();
-  const sections = SECTIONS.filter(
-    (section) => section.id !== "settings-tasks" || recordStore.kind === "Account",
-  );
+  // ToDo を使えない（この端末の記録先か、ToDo の機能フラグがオフ）なら、ToDo の項目を出さない
+  const tasksAvailable = taskSetting.view.kind !== "Unavailable";
+  const sections = SECTIONS.filter((section) => section.id !== "settings-tasks" || tasksAvailable);
   return (
     <OverlayScreen labelledBy="settings-title" timer={timer} close={close}>
       <div className="mx-auto flex max-w-[960px] gap-10 px-4 py-8 lg:px-8 lg:py-10">
@@ -774,7 +773,7 @@ export const SettingsScreen = ({
             設定
           </h1>
           <AdvanceSection advanceMode={advanceMode} />
-          {recordStore.kind === "Account" && <TaskSection taskSetting={taskSetting} />}
+          {tasksAvailable && <TaskSection taskSetting={taskSetting} />}
           <AlertSection phaseAlert={phaseAlert} />
           <LookSection />
           <WriteSection />

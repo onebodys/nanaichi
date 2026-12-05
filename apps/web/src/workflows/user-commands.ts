@@ -6,6 +6,7 @@ import type { SessionId, SessionSnapshot } from "../domain/session.ts";
 import type { SyncMessage } from "../domain/sync-message.ts";
 import type { DeletedTag } from "../domain/tag.ts";
 import type { DecisionUnavailable, TaskJudgments } from "../domain/task-decision.ts";
+import type { TaskFlag } from "../domain/task-flag.ts";
 import type { TaskSetting } from "../domain/task-setting.ts";
 import type { CompletedTask, DeletedTask, Task } from "../domain/task.ts";
 import {
@@ -165,9 +166,9 @@ export const changeAdvanceModeCommand =
 
 export const changeTaskSettingCommand =
   (deps: ChangeTaskSettingDeps) =>
-  (raw: unknown): Result.Result<Executed<TaskSetting>, ChangeTaskSettingError> =>
+  (raw: unknown, flag: TaskFlag): Result.Result<Executed<TaskSetting>, ChangeTaskSettingError> =>
     Result.pipe(
-      changeTaskSetting(deps)(raw),
+      changeTaskSetting(deps)(raw, flag),
       Result.map((changed) => ({
         value: changed.setting,
         messages:

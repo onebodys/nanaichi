@@ -1,5 +1,10 @@
 import { Result } from "@praha/byethrow";
-import type { JournalEntry, JournalEntryBody, JournalEntryId } from "../domain/journal-entry.ts";
+import type {
+  FindJournalEntry,
+  JournalEntry,
+  JournalEntryBody,
+  JournalEntryId,
+} from "../domain/journal-entry.ts";
 import {
   DAILY_DECISION_LIMIT,
   decisionDayStartOf,
@@ -24,6 +29,7 @@ import type { LoadTaskSetting } from "../domain/task-setting.ts";
  * ジャーナルからの完了（GLOSSARY）を、判断モデルを呼ぶ前と後の2つの同期的なワークフローに分ける。
  * 判断モデルの呼び出しは非同期で、UserDO の書き込みのトランザクションに入れられないため、
  * 呼び出しは間にある UserDO（Imperative Shell）が行う。
+ * ToDo の機能フラグがオフの人の記入では、Worker が UserDO に頼まないので、ここには来ない（ADR 0038）。
  *
  * 1. `prepareCompletionFromJournal`: 判断するか決める → 判断を始めたと記録する
  * 2. （UserDO が判断モデルを呼ぶ）
@@ -38,6 +44,8 @@ export type NotDecided =
   | Readonly<{ kind: "NoOpenTasks" }>
   /** この記入はすでに判断を始めている（記入の再送や、判断の途中で止まった記入） */
   | Readonly<{ kind: "AlreadyDecided"; entryId: JournalEntryId }>
+  /** 記入が記録にないか、判断を始める前に削除された */
+  | Readonly<{ kind: "EntryNotFound"; entryId: JournalEntryId }>
   /** 今日の判断の回数が上限に達した（ADR 0026） */
   | Readonly<{ kind: "DailyLimitReached" }>;
 
@@ -49,6 +57,7 @@ export type PreparedDecision = Readonly<{
 }>;
 
 export type PrepareCompletionDeps = Readonly<{
+  findJournalEntry: FindJournalEntry;
   loadTaskSetting: LoadTaskSetting;
   listTasks: ListTasks;
   hasDecisionRun: HasDecisionRun;
@@ -67,6 +76,21 @@ const ensureNotDecided =
     deps.hasDecisionRun(entryId)
       ? Result.fail({ kind: "AlreadyDecided", entryId })
       : Result.succeed();
+
+const loadEntry =
+  (deps: PrepareCompletionDeps) =>
+  (entryId: JournalEntryId): Result.Result<JournalEntry, NotDecided> => {
+    const stored = deps.findJournalEntry(entryId);
+    if (stored === undefined) {
+      return Result.fail({ kind: "EntryNotFound", entryId });
+    }
+    switch (stored.kind) {
+      case "Written":
+        return Result.succeed(stored.entry);
+      case "Deleted":
+        return Result.fail({ kind: "EntryNotFound", entryId });
+    }
+  };
 
 const loadOpenTasks =
   (deps: PrepareCompletionDeps) => (): Result.Result<ReadonlyArray<OpenTask>, NotDecided> => {
@@ -88,20 +112,21 @@ const ensureWithinDailyLimit =
  * 記入を書いたあと、判断モデルに渡すものを用意する。
  *
  * ToDo の設定が有効であることの確認（無効なら何も読まず、判断モデルも呼ばない）
- * → すでに判断した記入でないことの確認 → 未完了のタスクの読み込み（なければ判断しない）
- * → 今日の判断の回数が上限を超えないことの確認 → 判断を始めたと記録。
+ * → すでに判断した記入でないことの確認 → 記入の読み込み（なければ判断しない）
+ * → 未完了のタスクの読み込み（なければ判断しない）→ 今日の判断の回数が上限を超えないことの確認 → 判断を始めたと記録。
  */
 export const prepareCompletionFromJournal =
   (deps: PrepareCompletionDeps) =>
-  (entry: JournalEntry, now: Date): Result.Result<PreparedDecision, NotDecided> =>
+  (entryId: JournalEntryId, now: Date): Result.Result<PreparedDecision, NotDecided> =>
     Result.pipe(
       Result.do(),
       Result.andThrough(ensureEnabled(deps)),
-      Result.andThrough(() => ensureNotDecided(deps)(entry.id)),
+      Result.andThrough(() => ensureNotDecided(deps)(entryId)),
+      Result.bind("entry", () => loadEntry(deps)(entryId)),
       Result.bind("openTasks", loadOpenTasks(deps)),
       Result.andThrough(ensureWithinDailyLimit(deps, now)),
-      Result.andThrough(() => Result.succeed(deps.startDecisionRun(entry.id, now))),
-      Result.map(({ openTasks }) => ({ entryId: entry.id, body: entry.body, openTasks })),
+      Result.andThrough(() => Result.succeed(deps.startDecisionRun(entryId, now))),
+      Result.map(({ entry, openTasks }) => ({ entryId, body: entry.body, openTasks })),
     );
 
 export type FinishCompletionDeps = Readonly<{

@@ -344,8 +344,8 @@ private func outcomeOf(_ code: ApiErrorCode, recording id: JournalEntryId) -> Re
     // 許可リストから外れた（ログインは切れず記録先も替わらないので、やり直しても変わらない）と、
     // 録音から来た記入には起きないはずのもの。残さずに断る
     case .emailNotAllowed, .invalidRequest, .sessionAlreadyInProgress, .noSessionInProgress, .anotherSessionInProgress, .operationRejected,
-        .eventIdConflict, .tagLimitExceeded, .tagNotFound, .taskNotFound, .websocketUpgradeRequired, .crossOriginRejected,
-        .invalidGrant:
+        .eventIdConflict, .tagLimitExceeded, .tagNotFound, .taskNotFound, .taskFlagOff, .websocketUpgradeRequired,
+        .crossOriginRejected, .invalidGrant:
         .refused(id: id, reason: .notWritable)
     }
 }

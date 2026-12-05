@@ -14,6 +14,7 @@ import {
 import { SessionSnapshotJsonSchema } from "../domain/session.ts";
 import { SignedInUserJsonSchema } from "../domain/signed-in-user.ts";
 import { StatsReportJsonSchema } from "../domain/stats.ts";
+import { TaskFlag } from "../domain/task-flag.ts";
 import { DeletedTagJsonSchema, TagListJsonSchema, TagUsageListJsonSchema } from "../domain/tag.ts";
 import { TaggedEntriesPageJsonSchema } from "../domain/tagged-entries.ts";
 import { TimelinePageJsonSchema } from "../domain/timeline.ts";
@@ -132,6 +133,30 @@ export const checkSignedIn = async (fetchApi: Fetch): Promise<SignInCheck> => {
     result.error.code === "UNAUTHENTICATED"
     ? { kind: "SignedOut" }
     : { kind: "NotSignedOut" };
+};
+
+/** ToDo の機能フラグを読む `GET /api/me` を待つ上限。ホームはこれを待ってから出るので、答えないときに出し続けない */
+export const TASK_FLAG_REQUEST_TIMEOUT_MS = 5_000;
+
+/**
+ * ログインしている人の ToDo の機能フラグ（`GET /api/me` の `features.tasks`、ADR 0038）。
+ * 確かめられなければ（通じない・上限の時間までに答えない・応答の形が違う）オフとし、ToDo を出さない。
+ * ページを読み込み直せば確かめ直す
+ */
+export const getTaskFlag = async ({
+  fetchApi = browserFetch,
+  onSignedOut,
+}: Readonly<{ fetchApi?: Fetch; onSignedOut: () => void }>): Promise<TaskFlag> => {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), TASK_FLAG_REQUEST_TIMEOUT_MS);
+  try {
+    const result = await requestApi(fetchApi, onSignedOut)("/api/me", SignedInUserJsonSchema, {
+      signal: timeout.signal,
+    });
+    return Result.isSuccess(result) ? result.value.features.tasks : TaskFlag.off;
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 /**

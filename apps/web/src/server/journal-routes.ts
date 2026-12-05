@@ -1,6 +1,26 @@
-import { Hono } from "hono";
+import { Result } from "@praha/byethrow";
+import { Hono, type Context } from "hono";
+import type { JournalEntryId } from "../domain/journal-entry.ts";
 import { bodyOf, respond, userDOOf } from "./api-response.ts";
 import type { AppEnv } from "./hono-context.ts";
+import { taskFlagOf } from "./task-flag.ts";
+
+/**
+ * 書いた記入から、ジャーナルからの完了（ADR 0026）を UserDO に頼む。ToDo の機能フラグがオフの人の記入では、
+ * UserDO を呼ばず、判断モデルも呼ばない（ADR 0038）
+ */
+const completeTasksIfTaskFlagOn = async (
+  c: Context<AppEnv>,
+  entryId: JournalEntryId,
+): Promise<void> => {
+  const taskFlag = await taskFlagOf(c);
+  switch (taskFlag.kind) {
+    case "On":
+      return userDOOf(c).completeTasksFromJournal(entryId);
+    case "Off":
+      return;
+  }
+};
 
 /**
  * ジャーナル記入・タグ・タイムライン・ジャーナル記入の見返し・スタッツの API。`requireSession` の後ろにつなぐ（app.ts）。
@@ -9,9 +29,14 @@ import type { AppEnv } from "./hono-context.ts";
  * 書いた時刻はサーバー（UserDO）が受け付けた時刻で記録する（ADR 0010）。
  */
 export const journalRoutes = new Hono<AppEnv>()
-  .post("/journal-entries", async (c) =>
-    respond(c, await userDOOf(c).writeJournalEntry(await bodyOf(c))),
-  )
+  // 記入の応答と書いた時刻は、ToDo の機能フラグの評価を待たない。フラグは応答のあとで評価する（ADR 0038）
+  .post("/journal-entries", async (c) => {
+    const result = await userDOOf(c).writeJournalEntry(await bodyOf(c));
+    if (Result.isSuccess(result)) {
+      c.executionCtx.waitUntil(completeTasksIfTaskFlagOn(c, result.value.id));
+    }
+    return respond(c, result);
+  })
   .patch("/journal-entries/:id", async (c) =>
     respond(c, await userDOOf(c).editJournalEntry(c.req.param("id"), await bodyOf(c))),
   )

@@ -22,6 +22,7 @@ import { deviceTimeZone, useStats, type StatsView } from "./use-stats.ts";
 import { useSync } from "./use-sync.ts";
 import { useTagUsage } from "./use-tag-usage.ts";
 import { useTags } from "./use-tags.ts";
+import { useTaskApi } from "./use-task-api.ts";
 import { useTaskSetting } from "./use-task-setting.ts";
 import { useTasks } from "./use-tasks.ts";
 import { useTimeline, type TimelineState, type TimelineView } from "./use-timeline.ts";
@@ -76,13 +77,16 @@ const endedEntriesOf = (timer: TimerView, timeline: TimelineView): EntryCount =>
  */
 export const HomePage = ({
   attachedTagsKey,
-  taskApi,
+  pendingTaskApi,
   settings,
   stats,
 }: Readonly<{
   attachedTagsKey: AttachedTagsKey;
-  /** タスクの API。アカウントの記録先でだけ渡る（ADR 0026） */
-  taskApi: TaskApi | undefined;
+  /**
+   * タスクの API。アカウントの記録先で、ToDo の機能フラグがオンの人にだけ決まる（ADR 0026・0038）。
+   * フラグを読み終えるまでは決まらず、その間は ToDo を出さない
+   */
+  pendingTaskApi: Promise<TaskApi | undefined>;
   /** 設定画面を重ねて開いているか。開閉は URL（`?settings=open`）で持ち、ブラウザの戻るで閉じられる */
   settings: Readonly<{ open: boolean; show: () => void; close: () => void }>;
   /** スタッツを重ねて開いているなら、その期間（`?stats=<期間>`）。開いていなければ `undefined` */
@@ -97,7 +101,8 @@ export const HomePage = ({
   const [phaseAlert] = useState(createPhaseAlert);
   const timer = useSessionTimer(phaseAlert);
   const tags = useTags();
-  // タスクはアカウントの記録先でだけ使える（ADR 0026）。この端末の記録先では API も画面もない
+  // タスクはアカウントの記録先で、ToDo の機能フラグがオンの人だけが使える（ADR 0026・0038）。ほかの人には API も画面もない
+  const taskApi = useTaskApi(pendingTaskApi);
   const tasks = useTasks(taskApi);
   // ToDo はアカウントの設定で有効にしたときだけ出す。無効の間もタスクは消さず、有効に戻すと現れる（ADR 0027）
   const taskSetting = useTaskSetting(taskApi);

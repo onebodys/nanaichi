@@ -22,6 +22,7 @@ const statusOf = (code: ApiErrorCode): ContentfulStatusCode => {
       return 401;
     case "EMAIL_NOT_ALLOWED":
     case "CROSS_ORIGIN_REJECTED":
+    case "TASK_FLAG_OFF":
       return 403;
     case "JOURNAL_ENTRY_NOT_FOUND":
     case "SESSION_NOT_FOUND":
@@ -64,6 +65,7 @@ const extrasOf = (error: WorkflowError): Omit<ApiErrorBody, "error"> => {
     case "JournalEntryNotFound":
     case "TagNotFound":
     case "TaskNotFound":
+    case "TaskFlagOff":
       return {};
   }
 };

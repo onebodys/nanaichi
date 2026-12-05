@@ -23,12 +23,17 @@ import {
   type RecordStoreUnknown,
 } from "./record-store.ts";
 import { RecordStoreUnknownPage } from "./record-store-unknown-page.tsx";
-import { createRemoteBackend } from "./remote-backend.ts";
+import { createRemoteBackend, getTaskFlag } from "./remote-backend.ts";
 import { createTaskApi, type TaskApi } from "./task-api.ts";
 import { ImportProvider } from "./use-import.ts";
 
 type HomeSetup = Result.Result<
-  Readonly<{ recordStore: RecordStore; backend: Backend; taskApi: TaskApi | undefined }>,
+  Readonly<{
+    recordStore: RecordStore;
+    backend: Backend;
+    /** ToDo の機能フラグを読み終えると決まる。ホームはこれを待たずに出す（ADR 0038） */
+    pendingTaskApi: Promise<TaskApi | undefined>;
+  }>,
   RecordStoreUnknown
 >;
 
@@ -43,6 +48,23 @@ const createBackendFor = async (recordStore: RecordStore): Promise<Backend> => {
   }
 };
 
+/** タスクはアカウントの記録先で（ADR 0026）、ToDo の機能フラグがオンの人だけが使える（ADR 0038） */
+const createTaskApiFor = async (recordStore: RecordStore): Promise<TaskApi | undefined> => {
+  switch (recordStore.kind) {
+    case "Device":
+      return undefined;
+    case "Account": {
+      const taskFlag = await getTaskFlag({ onSignedOut: redirectToLogin });
+      switch (taskFlag.kind) {
+        case "On":
+          return createTaskApi({ onSignedOut: redirectToLogin });
+        case "Off":
+          return undefined;
+      }
+    }
+  }
+};
+
 const prepareHome = async (): Promise<HomeSetup> => {
   const resolved = await resolveRecordStore();
   if (Result.isFailure(resolved)) {
@@ -52,9 +74,7 @@ const prepareHome = async (): Promise<HomeSetup> => {
   return Result.succeed({
     recordStore,
     backend: await createBackendFor(recordStore),
-    // タスクはアカウントの記録先でだけ使える（ADR 0026）
-    taskApi:
-      recordStore.kind === "Account" ? createTaskApi({ onSignedOut: redirectToLogin }) : undefined,
+    pendingTaskApi: createTaskApiFor(recordStore),
   });
 };
 
@@ -154,13 +174,13 @@ const homeRoute = createRoute({
     if (Result.isFailure(setup)) {
       return <RecordStoreUnknownPage />;
     }
-    const { recordStore, backend, taskApi } = setup.value;
+    const { recordStore, backend, pendingTaskApi } = setup.value;
     // 閉じた画面に戻るで戻らないよう、履歴を置き換える
     const close = () => void navigate({ search: {}, replace: true });
     const home = (
       <HomePage
         attachedTagsKey={attachedTagsKeyOf(recordStore)}
-        taskApi={taskApi}
+        pendingTaskApi={pendingTaskApi}
         settings={{
           open: settings === "open",
           show: () => void navigate({ search: { settings: "open" } }),

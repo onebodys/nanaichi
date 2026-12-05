@@ -1,4 +1,6 @@
 import type { ApiErrorCode } from "../domain/api-error.ts";
+import type { TaskFlagOff } from "../domain/task-flag.ts";
+import type { ChangeTaskSettingError } from "./change-task-setting.ts";
 import type { DeleteJournalEntryError } from "./delete-journal-entry.ts";
 import type { CompleteTaskError } from "./complete-task.ts";
 import type { DeleteTagError } from "./delete-tag.ts";
@@ -22,7 +24,9 @@ export type WorkflowError =
   | RenameTaskError
   | CompleteTaskError
   | ReopenTaskError
-  | DeleteTaskError;
+  | DeleteTaskError
+  | ChangeTaskSettingError
+  | TaskFlagOff;
 
 /** 想定内の失敗を、画面が扱いを決める拒否の種類にする */
 export const rejectionCodeOf = (error: WorkflowError): ApiErrorCode => {
@@ -53,5 +57,7 @@ export const rejectionCodeOf = (error: WorkflowError): ApiErrorCode => {
       return "TAG_NOT_FOUND";
     case "TaskNotFound":
       return "TASK_NOT_FOUND";
+    case "TaskFlagOff":
+      return "TASK_FLAG_OFF";
   }
 };

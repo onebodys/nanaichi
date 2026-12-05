@@ -82,6 +82,11 @@ const cases: ReadonlyArray<Readonly<{ scene: string; error: WorkflowError; code:
       error: { kind: "TaskNotFound", id: v.parse(TaskId.schema, uuid(4)) },
       code: "TASK_NOT_FOUND",
     },
+    {
+      scene: "ToDo の機能フラグがオフの人がタスクを使おうとしたとき",
+      error: { kind: "TaskFlagOff" },
+      code: "TASK_FLAG_OFF",
+    },
   ];
 
 describe("拒否の種類", () => {

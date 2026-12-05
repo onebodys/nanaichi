@@ -7,6 +7,7 @@ import type { ImportReceipt } from "../domain/import.ts";
 import {
   JournalEntry,
   type DeletedJournalEntry,
+  type JournalEntryId,
   type JournalEntryJson,
 } from "../domain/journal-entry.ts";
 import { JournalPeriod, type JournalPeriodReportJson } from "../domain/journal-period.ts";
@@ -18,6 +19,7 @@ import {
 import { recordTimeAfter } from "../domain/record-time.ts";
 import { SessionId, type SessionSnapshot } from "../domain/session.ts";
 import { SyncMessage } from "../domain/sync-message.ts";
+import type { TaskFlag } from "../domain/task-flag.ts";
 import type { TaskSetting } from "../domain/task-setting.ts";
 import type { JudgeCompletedTasks } from "../domain/task-decision.ts";
 import type { DeletedTask, Task, TaskList } from "../domain/task.ts";
@@ -169,18 +171,26 @@ export class UserDO extends DurableObject<Env> {
   // 記入の本文は `Sensitive` に包まれていて RPC で送れない（関数を含む）ため、
   // DO の中で応答の JSON にできる形（`toJson`）にしてから返す（ADR 0010）
 
-  /** `POST /api/journal-entries`。`raw` はリクエストの本文で、検証はワークフローが行う */
+  /**
+   * `POST /api/journal-entries`。`raw` はリクエストの本文で、検証はワークフローが行う。
+   * ジャーナルからの完了は始めない。Worker が応答のあとで `completeTasksFromJournal` を頼む（ADR 0038）
+   */
   async writeJournalEntry(
     raw: unknown,
   ): Promise<Result.Result<JournalEntryJson, WriteJournalEntryError>> {
     const result = await this.#execute((now) =>
       writeJournalEntryCommand({ ...this.#sessions, ...this.#journal })(raw, now),
     );
-    if (Result.isSuccess(result)) {
-      // 記入の応答は判断モデルを待たせない。完了にできたタスクは、あとから同期メッセージで届く（ADR 0026）
-      this.ctx.waitUntil(this.#completeTasksFromJournal(result.value));
-    }
     return Result.pipe(result, Result.map(JournalEntry.toJson));
+  }
+
+  /**
+   * 書いた記入 `entryId` から、ジャーナルからの完了（GLOSSARY）を裏で始め、待たずに戻る。
+   * Worker が、ToDo の機能フラグがオンの人の記入にだけ、記入を書いた応答のあとで頼む（ADR 0026・0038）。
+   * 完了にできたタスクは、同期メッセージで届く
+   */
+  async completeTasksFromJournal(entryId: JournalEntryId): Promise<void> {
+    this.ctx.waitUntil(this.#completeTasksFromJournal(entryId));
   }
 
   /** `PATCH /api/journal-entries/:id` */
@@ -201,19 +211,20 @@ export class UserDO extends DurableObject<Env> {
     return this.#execute((now) => deleteJournalEntryCommand(this.#journal)(rawId, now));
   }
 
-  /** `GET /api/settings/tasks` */
-  async getTaskSetting(): Promise<Result.Result<TaskSetting, never>> {
-    return this.#run(() => getTaskSetting(this.#tasks)());
+  /** `GET /api/settings/tasks`。`taskFlag` がオフなら無効を返す（ADR 0038） */
+  async getTaskSetting(taskFlag: TaskFlag): Promise<Result.Result<TaskSetting, never>> {
+    return this.#run(() => getTaskSetting(this.#tasks)(taskFlag));
   }
 
   /**
    * `PUT /api/settings/tasks`。`raw` はリクエストの本文で、検証はワークフローが行う。
-   * 変えたら、新しい設定を全接続へ送る（ADR 0027）
+   * 変えたら、新しい設定を全接続へ送る（ADR 0027）。`taskFlag` がオフなら有効にはできない（ADR 0038）
    */
   async changeTaskSetting(
     raw: unknown,
+    taskFlag: TaskFlag,
   ): Promise<Result.Result<TaskSetting, ChangeTaskSettingError>> {
-    return this.#execute(() => changeTaskSettingCommand(this.#tasks)(raw));
+    return this.#execute(() => changeTaskSettingCommand(this.#tasks)(raw, taskFlag));
   }
 
   /** `GET /api/tasks` */
@@ -426,22 +437,22 @@ export class UserDO extends DurableObject<Env> {
   }
 
   /**
-   * 書いた記入から、ジャーナルからの完了（GLOSSARY）を行う。記入の書き込みとは切り離していて、
+   * 書いた記入 `entryId` から、ジャーナルからの完了（GLOSSARY）を行う。記入の書き込みとは切り離していて、
    * ここでの失敗（判断モデルが使えない・上限・想定外の例外）は記入に影響しない。
    *
    * 判断モデルの呼び出しは非同期でトランザクションに入れられないので、同期的な「用意」と「記録」で挟む。
    * ログに記入の本文は出さない（PII）。
    */
-  async #completeTasksFromJournal(entry: JournalEntry): Promise<void> {
+  async #completeTasksFromJournal(entryId: JournalEntryId): Promise<void> {
     try {
       const prepared = await this.#run((now) =>
-        prepareCompletionFromJournal(this.#tasks)(entry, now),
+        prepareCompletionFromJournal({ ...this.#tasks, ...this.#journal })(entryId, now),
       );
       if (Result.isFailure(prepared)) {
         console.info("ジャーナルからの完了を見送った", { reason: prepared.error.kind });
         return;
       }
-      const { entryId, body, openTasks } = prepared.value;
+      const { body, openTasks } = prepared.value;
       const decision = await this.#judge(body, openTasks);
       if (Result.isFailure(decision)) {
         console.warn("判断モデルが使えなかった", { reason: decision.error.reason });

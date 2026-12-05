@@ -11,7 +11,8 @@ const newTaskId = (): TaskId => v.parse(TaskId.schema, crypto.randomUUID());
 
 /**
  * タスクの一覧の読み込みの様子。
- * `Unavailable` はこの端末の記録先で、タスクを使えない（アカウントでだけ使える、ADR 0026）
+ * `Unavailable` はタスクを使えない。この端末の記録先（アカウントでだけ使える、ADR 0026）か、ToDo の機能フラグがオフか、
+ * まだフラグを読み終えていない（ADR 0038）
  */
 export type TasksView =
   | Readonly<{ kind: "Unavailable" }>

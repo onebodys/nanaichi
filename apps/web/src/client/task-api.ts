@@ -16,7 +16,8 @@ import { requestApi, sendJson, type Fetch } from "./remote-backend.ts";
 type Call<T> = Result.ResultAsync<T, BackendError>;
 
 /**
- * タスクの API（ADR 0026）。タスクはアカウントの記録先でだけ使えるので、この端末の記録先（`Backend`）には載せず、
+ * タスクの API（ADR 0026）。タスクはアカウントの記録先で、ToDo の機能フラグがオンの人だけが使える（ADR 0038）ので、
+ * この端末の記録先（`Backend`）には載せず、
  * サーバーへの通信だけをここに置く。通信層（fetch → スキーマ検証 → Result）は `Backend` の実装と同じ。
  */
 export type TaskApi = Readonly<{

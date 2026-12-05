@@ -191,6 +191,13 @@ struct AccountBackendTests {
         #expect(signedOut.value == 0)
     }
 
+    @Test("ToDo の機能フラグがオフで ToDo の設定を有効にできなければ、その種類で断られる（ADR 0038）")
+    func taskFlagOff() async {
+        let backend = backend(StubServer(.text(403, #"{"error":"TASK_FLAG_OFF"}"#)))
+
+        #expect(await backend.changeTaskSetting(.enabled) == .failure(.rejected(.taskFlagOff)))
+    }
+
     @Test(
         "録音から来た記入が断られたら、録音した時刻にセッションが終わっていた・セッションが記録にない、の種類で返る",
         arguments: [
@@ -206,11 +213,16 @@ struct AccountBackendTests {
         #expect(result == .failure(.rejected(code)))
     }
 
-    @Test("ログインしている人の名前とメールアドレスを読み、メールアドレスは伏せて持つ")
-    func me() async {
-        // apps/web/src/server/app.ts の `/me` が返す形
-        let stub = StubServer(
-            .text(200, #"{"user":{"id":"u1","name":"おのり","email":"owner@example.com","image":null}}"#))
+    @Test(
+        "ログインしている人の名前とメールアドレスを読み、メールアドレスは伏せて持つ。features は読まない",
+        arguments: [
+            // apps/web/src/server/app.ts の `/me` が返す形（ToDo の機能フラグ、ADR 0038）
+            #"{"user":{"id":"u1","name":"おのり","email":"owner@example.com","image":null},"features":{"tasks":true}}"#,
+            // features を足す前のサーバーの形
+            #"{"user":{"id":"u1","name":"おのり","email":"owner@example.com","image":null}}"#,
+        ])
+    func me(_ response: String) async {
+        let stub = StubServer(.text(200, response))
 
         let user = await backend(stub).getMe()
 

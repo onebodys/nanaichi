@@ -25,7 +25,13 @@ import {
   startNativeSignIn,
 } from "./native-auth-test-flow.ts";
 import { UserDO } from "./user-do.ts";
-import { prepareDatabase, requestWith, resetStorage, signInAs } from "./workers-test-harness.ts";
+import {
+  prepareDatabase,
+  requestWith,
+  resetStorage,
+  signInAs,
+  turnOnTaskFlagForEveryone,
+} from "./workers-test-harness.ts";
 
 /**
  * アカウントの削除（`DELETE /api/account`、GLOSSARY「アカウントの削除」、ADR 0037）。
@@ -46,6 +52,8 @@ beforeEach(async () => {
   await prepareDatabase();
   providers = await fakeSignInProviders();
   send = requestWith(providers.appleBindings);
+  // 消えることを確かめる記録にタスクと ToDo の設定を含める。タスクを使えるのは ToDo の機能フラグがオンの人だけ（ADR 0038）
+  turnOnTaskFlagForEveryone();
 });
 
 afterEach(async () => {

@@ -10,6 +10,7 @@ import { limitRequestsPerUser } from "./rate-limit.ts";
 import { requireSession } from "./require-session.ts";
 import { sessionRoutes } from "./session-routes.ts";
 import { syncRoutes } from "./sync-routes.ts";
+import { taskFlagOf } from "./task-flag.ts";
 import { taskRoutes } from "./task-routes.ts";
 import { testSignInRoutes } from "./test-sign-in.ts";
 
@@ -46,9 +47,14 @@ const authenticated = new Hono<AppEnv>();
 authenticated.use("*", requireSession);
 // ループするバグや連続の書き込みで UserDO へのリクエストが膨らまないよう、ユーザーごとに数を制限する（ADR 0018）
 authenticated.use("*", limitRequestsPerUser);
-authenticated.get("/me", (c) => {
+// `features` は、その人に出す機能（ADR 0038）。前の版のアプリは知らない欄を読み飛ばす
+authenticated.get("/me", async (c) => {
   const { user } = sessionOf(c);
-  return c.json({ user: { id: user.id, name: user.name, email: user.email, image: user.image } });
+  const taskFlag = await taskFlagOf(c);
+  return c.json({
+    user: { id: user.id, name: user.name, email: user.email, image: user.image },
+    features: { tasks: taskFlag.kind === "On" },
+  });
 });
 authenticated.route("/", accountRoutes);
 authenticated.route("/", sessionRoutes);
