@@ -43,10 +43,23 @@ const ensureNoSessionInProgress = (
     : Result.fail({ kind: "SessionAlreadyInProgress", sessionId: open.id });
 
 /**
+ * 同じ開始の再送で、開始したセッションとは別のセッションが開いていれば断る。再送の判断より先に行い、
+ * 終えたセッションの様子を次のセッションの変更の番号で返さない（返すと、画面は次のセッションの代わりに
+ * 終えたセッションを出す。ADR 0034）
+ */
+const ensureNoOtherSession =
+  (recorded: Session) =>
+  (open: Session | undefined): Result.Result<void, SessionAlreadyInProgress> =>
+    open === undefined || open.id === recorded.id
+      ? Result.succeed()
+      : Result.fail({ kind: "SessionAlreadyInProgress", sessionId: open.id });
+
+/**
  * セッションを開始する（GLOSSARY の「開始」）。
  *
- * 入力の検証 → 同じ開始が記録済みなら再送として扱う → 現在のセッションがないことの確認
- * → 開始（そのときのフェーズの進め方で計算する） → 記録。自動終了の時刻を過ぎたセッションは、確認の前に閉じる（`loadOpenSession`）。
+ * 入力の検証 → 同じ開始が記録済みなら再送として扱う（開始したセッションとは別のセッションが開いていれば断る）
+ * → 現在のセッションがないことの確認 → 開始（そのときのフェーズの進め方で計算する） → 記録。
+ * 自動終了の時刻を過ぎたセッションは、確認の前に閉じる（`loadOpenSession`）。
  *
  * 時刻と新しいセッションの ID は呼び出し側が渡す（ドメインとワークフローは時計と乱数を読まない）。
  */
@@ -65,13 +78,22 @@ export const startSession =
         Result.map((session) => Session.snapshot(session, now, deps.currentRevision())),
       );
 
+    const replay = (
+      input: StartSessionInput,
+      recorded: Session,
+    ): Result.Result<SessionSnapshot, StartSessionError> =>
+      Result.pipe(
+        ensureNoOtherSession(recorded)(loadOpenSession(deps)(now)),
+        Result.andThen(() =>
+          replayRecordedEvent(recorded, input.id, "Start", now, deps.currentRevision()),
+        ),
+      );
+
     return Result.pipe(
       parseInput(raw),
       Result.andThen((input) => {
         const recorded = deps.findSessionByEventId(input.id);
-        return recorded === undefined
-          ? start(input)
-          : replayRecordedEvent(recorded, input.id, "Start", now, deps.currentRevision());
+        return recorded === undefined ? start(input) : replay(input, recorded);
       }),
     );
   };

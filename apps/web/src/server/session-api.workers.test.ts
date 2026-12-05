@@ -186,6 +186,22 @@ describe("開始", () => {
     });
   });
 
+  test("開始したセッションを終えて次のセッションが開いたあとに、同じ ID の開始を送り直すと 409 を返し、終えたセッションの様子を返さない", async () => {
+    const id = crypto.randomUUID();
+    await start(id);
+    passTo(minutes(1));
+    await operate("End");
+    passTo(minutes(2));
+    await start();
+    const next = await (await getCurrent()).json();
+
+    const res = await start(id);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "SESSION_ALREADY_IN_PROGRESS" });
+    expect(await (await getCurrent()).json()).toEqual(next);
+  });
+
   test("ID が UUID でなければ 400 を返し、どの項目が不正かだけを示す", async () => {
     const res = await start("not-a-uuid");
 

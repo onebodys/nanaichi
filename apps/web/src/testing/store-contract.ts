@@ -191,6 +191,41 @@ export const storeContract = (freshStore: FreshStore): void => {
       });
     });
 
+    test("開始の答えが返らないうちにそのセッションが終わって次のセッションが始まり、同じ開始を送り直すと、終えたセッションの様子は返さずに断り、次のセッションには当たらない", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const startId = uuid();
+        const first = inSession(succeeded(store.start(at(0), startId))).session.id;
+        succeeded(store.operate(at(1), "End", first));
+        const next = inSession(succeeded(store.start(at(2))));
+
+        expect(failed(store.start(at(3), startId))).toEqual({
+          kind: "SessionAlreadyInProgress",
+          sessionId: next.session.id,
+        });
+        const current = inSession(store.current(at(4)));
+        expect(current.revision).toBe(next.revision);
+        expect(current.session).toEqual(next.session);
+        expect(current.state.kind).toBe("Focus");
+      });
+    });
+
+    test("開始の答えが返らないうちにそのセッションが終わり、ほかのセッションが開いていなければ、同じ開始を送り直すと終えたセッションの様子が返る", async () => {
+      await freshStore((deps) => {
+        const store = operator(deps);
+        const startId = uuid();
+        const first = inSession(succeeded(store.start(at(0), startId))).session.id;
+        const ended = inSession(succeeded(store.operate(at(1), "End", first)));
+
+        const resent = inSession(succeeded(store.start(at(2), startId)));
+
+        expect(resent.revision).toBe(ended.revision);
+        expect(resent.session).toEqual(ended.session);
+        expect(resent.state).toEqual(ended.state);
+        expect(store.current(at(3)).kind).toBe("NoSession");
+      });
+    });
+
     test("確かめたセッションが終わって次のセッションが始まっていると、確かめたセッションへの操作は断られ、次のセッションには当たらない", async () => {
       await freshStore((deps) => {
         const store = operator(deps);
@@ -292,7 +327,8 @@ export const storeContract = (freshStore: FreshStore): void => {
         });
 
         expect(inSession(store.current(at(11))).session.id).toBe(next.session.id);
-        const replayed = inSession(succeeded(store.start(at(12), startId)));
+        succeeded(store.operate(at(12), "End", next.session.id));
+        const replayed = inSession(succeeded(store.start(at(13), startId)));
         expect(replayed.state).toMatchObject({ kind: "Ended", endedBy: "End", endedAt: at(2) });
         expect(replayed.session.advanceModeChanges).toEqual([
           { at: at(1), mode: mode("Manual", "Auto") },
