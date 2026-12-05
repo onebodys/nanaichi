@@ -40,6 +40,15 @@ export const rejectIfRateLimited = (
 ): Promise<Response | undefined> =>
   rejectIfOverLimit(c, c.env.USER_RATE_LIMITER, userId, USER_PERIOD_SECONDS);
 
+/**
+ * まだユーザーが決まらない入口で数えるキー。接続元の IP。
+ * Cloudflare を通るリクエストには必ず `cf-connecting-ip` が付く。付かない（空も含む）のはローカルの開発とテストだけで、まとめて数える
+ */
+const clientKeyOf = (c: Context<AppEnv>): string => {
+  const ip = c.req.header("cf-connecting-ip");
+  return ip === undefined || ip === "" ? "local" : ip;
+};
+
 /** 判断モデルを呼ぶのは記入（`POST /api/journal-entries`、journal-routes.ts）だけ */
 const weightOf = (c: Context<AppEnv>): number =>
   c.req.method === "POST" && c.req.path === "/api/journal-entries" ? JUDGED_REQUEST_WEIGHT : 1;
@@ -62,13 +71,12 @@ export const limitRequestsPerUser = createMiddleware<AppEnv>(async (c, next) => 
 /**
  * ネイティブアプリのログイン（`/api/native-auth/*`、ADR 0029）の制限。まだユーザーが決まらないので、接続元の IP で数える。
  * `start` は Better Auth の API を直接呼ぶので Better Auth のレート制限を通らず、1回ごとに D1 に state の行を書く。
- * Cloudflare を通るリクエストには必ず `cf-connecting-ip` が付く。付かないのはローカルの開発とテストだけで、まとめて数える
  */
 export const limitNativeAuthPerClient = createMiddleware<AppEnv>(async (c, next) => {
   const rejected = await rejectIfOverLimit(
     c,
     c.env.NATIVE_AUTH_RATE_LIMITER,
-    c.req.header("cf-connecting-ip") ?? "local",
+    clientKeyOf(c),
     NATIVE_AUTH_PERIOD_SECONDS,
   );
   if (rejected !== undefined) {
@@ -85,7 +93,7 @@ export const limitSignInPerClient = createMiddleware<AppEnv>(async (c, next) => 
   const rejected = await rejectIfOverLimit(
     c,
     c.env.SIGN_IN_RATE_LIMITER,
-    c.req.header("cf-connecting-ip") ?? "local",
+    clientKeyOf(c),
     SIGN_IN_PERIOD_SECONDS,
   );
   if (rejected !== undefined) {
