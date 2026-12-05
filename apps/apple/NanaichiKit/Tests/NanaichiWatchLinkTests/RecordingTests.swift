@@ -35,6 +35,8 @@ private final class Devices {
     var phoneStore = store.store
     /// iPhone が Watch に返した結果
     var told: [RecordingOutcome] = []
+    /// iPhone が Watch に結果を返せるか（WatchConnectivity が動いているか）
+    var canTell = true
     private let root: URL
 
     init() throws {
@@ -82,8 +84,21 @@ private final class Devices {
     func settle(transcribe: (URL) async -> Transcription = { _ in .text(Sensitive("録音した")) }) async
         -> [RecordingOutcome]
     {
+        await settle(using: backend, transcribe: transcribe)
+    }
+
+    /// iPhone が置いている録音を、記録先 `using` で文字にして書く
+    func settle(using backend: any Backend, transcribe: (URL) async -> Transcription = { _ in .text(Sensitive("録音した")) })
+        async -> [RecordingOutcome]
+    {
         await settleRecordings(
-            in: phone, recordStore: { (backend, phoneStore) }, transcribe: transcribe, tell: { self.told.append($0) })
+            in: phone, recordStore: { (backend, phoneStore) }, transcribe: transcribe,
+            tell: { outcome in
+                guard self.canTell else { return false }
+                self.told.append(outcome)
+                return true
+            }
+        ).map(\.outcome)
     }
 
     /// Watch が結果を受け取る。知らせる理由を返す
@@ -315,12 +330,10 @@ func unreachableRecordStoreKeepsRecording() async throws {
     let devices = try Devices()
     let shown = try await devices.start()
     let recording = try devices.record(shown: shown)
-    let offline = OfflineRecordedWrites(base: devices.backend)
+    let offline = RejectingRecordedWrites(base: devices.backend, error: .unreachable)
 
     try devices.transfer()
-    let first = await settleRecordings(
-        in: devices.phone, recordStore: { (offline, devices.phoneStore) }, transcribe: { _ in .text(Sensitive("録音した")) },
-        tell: { devices.told.append($0) })
+    let first = await devices.settle(using: offline)
 
     #expect(first.isEmpty)
     #expect(devices.phone.hasAudio(recording.id))
@@ -433,10 +446,200 @@ func outcomeIsToldBeforeAudioIsRemoved() async throws {
     await settleRecordings(
         in: devices.phone, recordStore: { (devices.backend, devices.phoneStore) },
         transcribe: { _ in .text(Sensitive("録音した")) },
-        tell: { heldWhenTold.append(devices.phone.hasAudio($0.id)) })
+        tell: {
+            heldWhenTold.append(devices.phone.hasAudio($0.id))
+            return true
+        })
 
     #expect(heldWhenTold == [true])
     #expect(!devices.phone.hasAudio(recording.id))
+}
+
+@Test("セッション中の録音が、iPhone に届く前にセッションが終わっても、終わったセッションの記入として録音した時刻で書かれ、音声のファイルはどちらの端末にも残らない")
+@MainActor
+func recordingArrivesAfterSessionEnded() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    devices.clock.advance(seconds: 30)
+    let recording = try devices.record(shown: shown)
+    devices.clock.advance(seconds: 30)
+    _ = await devices.backend.operateSession(
+        id: SessionEventId(UUID().uuidString.lowercased())!, kind: .end, session: sessionId(shown)!)
+    devices.clock.advance(seconds: 60)
+
+    try devices.transfer()
+    let outcomes = await devices.settle()
+    _ = devices.deliver(outcomes)
+
+    #expect(outcomes == [.written(id: recording.id)])
+    let entry = try #require(try await devices.entries().first)
+    #expect(entry.sessionId == sessionId(shown))
+    #expect(entry.writtenAt == recording.recordedAt)
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("残っている録音が2件あり、1件目を文字にできず2件目を記入にしたら、2件目だけをどちらの端末からも消す")
+@MainActor
+func onlySettledRecordingIsRemoved() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let first = try devices.record(shown: shown)
+    devices.clock.advance(seconds: 20)
+    let second = try devices.record(shown: shown)
+
+    try devices.transfer()
+    let outcomes = await devices.settle { audio in
+        audio == devices.phone.audioURL(of: first.id) ? .unavailable : .text(Sensitive("録音した"))
+    }
+    _ = devices.deliver(outcomes)
+
+    #expect(outcomes == [.written(id: second.id)])
+    #expect(devices.phone.recordings().map(\.id) == [first.id])
+    #expect(devices.phone.hasAudio(first.id))
+    #expect(devices.watch.recordings().map(\.id) == [first.id])
+    #expect(!devices.phone.hasAudio(second.id))
+    #expect(!devices.watch.hasAudio(second.id))
+}
+
+@Test("iPhone が Watch に結果を返せないあいだは、記入にした録音も消さずに残し、返せるようになったら返して消す")
+@MainActor
+func recordingKeptUntilOutcomeCanBeTold() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    try devices.transfer()
+    devices.canTell = false
+
+    let first = await devices.settle()
+
+    #expect(first.isEmpty)
+    #expect(devices.phone.hasAudio(recording.id))
+    #expect(try await devices.entries().count == 1)
+
+    devices.canTell = true
+    let outcomes = await devices.settle()
+    _ = devices.deliver(outcomes)
+
+    #expect(outcomes == [.written(id: recording.id)])
+    #expect(try await devices.entries().count == 1)
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("文字にした本文が空白（U+FEFF を含む）だけなら断り、長すぎれば記入の上限で切って書く")
+@MainActor
+func transcribedBodyFollowsEntryRules() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let blank = try devices.record(shown: shown)
+    devices.clock.advance(seconds: 1)
+    let long = try devices.record(shown: shown)
+
+    try devices.transfer()
+    let outcomes = await devices.settle { audio in
+        audio == devices.phone.audioURL(of: blank.id)
+            ? .text(Sensitive("\u{FEFF}")) : .text(Sensitive(String(repeating: "あ", count: 10_001)))
+    }
+
+    #expect(outcomes == [.refused(id: blank.id, reason: .nothingHeard), .written(id: long.id)])
+    #expect(try await devices.entries().map { $0.body.unwrap().count } == [10_000])
+}
+
+@Test("記録先がやり直しても受け付けない理由で断ったら残さずに断り、短い時間に多すぎたと断ったら残してあとで書き直す")
+@MainActor
+func rejectionsAreSettledOrKept() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    let recording = try devices.record(shown: shown)
+    try devices.transfer()
+
+    let limited = await devices.settle(
+        using: RejectingRecordedWrites(base: devices.backend, error: .rejected(.rateLimited)))
+    #expect(limited.isEmpty)
+    #expect(devices.phone.hasAudio(recording.id))
+
+    let invalid = await devices.settle(
+        using: RejectingRecordedWrites(base: devices.backend, error: .rejected(.invalidRequest)))
+    _ = devices.deliver(invalid)
+
+    #expect(invalid == [.refused(id: recording.id, reason: .notWritable)])
+    #expect(devices.audioFiles().isEmpty)
+}
+
+@Test("録音のフォルダはバックアップから外す")
+@MainActor
+func recordingFolderIsExcludedFromBackup() throws {
+    let devices = try Devices()
+    try devices.phone.prepare()
+
+    let values = try devices.phone.directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    #expect(values.isExcludedFromBackup == true)
+}
+
+@Test("音声と添える情報がそろっていない録音（録音中・置く途中・消す途中に止められた）は、起動したときに消し、そろった録音は残す")
+@MainActor
+func incompleteRecordingsAreRemoved() throws {
+    let devices = try Devices()
+    let folder = devices.watch
+    let complete = WatchRecording(id: newId(), recordedAt: t0, session: SessionId(UUID().uuidString.lowercased())!, recordStore: store.store)
+    let infoOnly = WatchRecording(id: newId(), recordedAt: t0, session: complete.session, recordStore: store.store)
+    let audioOnly = newId()
+    try folder.prepare()
+    try Data("音声".utf8).write(to: folder.audioURL(of: complete.id))
+    try folder.keep(complete)
+    try folder.keep(infoOnly)
+    try Data("音声".utf8).write(to: folder.audioURL(of: audioOnly))
+
+    folder.removeIncomplete()
+
+    #expect(folder.recordings() == [complete])
+    #expect(folder.hasAudio(complete.id))
+    #expect(!folder.hasAudio(audioOnly))
+    #expect(devices.audioFiles() == ["\(complete.id.rawValue).m4a"])
+}
+
+@Test("届いた録音を置くのと、記入にした録音を消すのが別のスレッドで重なっても、音声だけ・添える情報だけが残らない")
+func adoptAndRemoveDoNotLeaveHalfRecordings() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "recording-race-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let folder = RecordingFolder(directory: root.appending(path: "phone"))
+    let inbox = root.appending(path: "inbox")
+    try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+    let recording = WatchRecording(
+        id: newId(), recordedAt: t0, session: SessionId(UUID().uuidString.lowercased())!, recordStore: store.store)
+    var halves = 0
+    for _ in 0..<100 {
+        // WatchConnectivity のキューで送り直しが届くのと、メインアクターで記入にした録音を消すのが重なる
+        DispatchQueue.concurrentPerform(iterations: 32) { index in
+            if index.isMultiple(of: 2) {
+                let arrived = inbox.appending(path: UUID().uuidString)
+                try? Data("音声".utf8).write(to: arrived)
+                try? folder.adopt(recording, audio: arrived)
+                try? FileManager.default.removeItem(at: arrived)
+            } else {
+                folder.remove(recording.id)
+            }
+        }
+        if folder.recordings().isEmpty == folder.hasAudio(recording.id) { halves += 1 }
+        folder.remove(recording.id)
+    }
+    #expect(halves == 0, "音声と添える情報の片方だけが残った")
+}
+
+@Test("録音した時刻にセッションが終わっている（終了した・自動終了の時刻を過ぎた）スナップショットでは、録音を始めない")
+@MainActor
+func recordingDoesNotStartForEndedSession() async throws {
+    let devices = try Devices()
+    let shown = try await devices.start()
+    // 開いたままのセッションも、自動終了の時刻（最後の記入・操作から58分）を過ぎれば終わっている
+    #expect(WatchRecording.starting(shown: .loaded(shown), deviceNow: t0.adding(milliseconds: 2 * 3_600_000), newId: newId) == nil)
+
+    let ended = try await devices.backend.operateSession(
+        id: SessionEventId(UUID().uuidString.lowercased())!, kind: .end, session: sessionId(shown)!
+    ).get()
+    let endedShown = PhoneSnapshot(
+        received: Received(snapshot: ended, offset: ClockOffset(serverAheadMs: 0)), recordStore: store)
+
+    #expect(WatchRecording.starting(shown: .loaded(endedShown), deviceNow: t0, newId: newId) == nil)
 }
 
 @Test("録音は最後に受け取ったスナップショットがセッション中のときだけ始められ、そのセッションと記録先と、記録先の時刻の見積もりを添える")
@@ -480,13 +683,14 @@ func recordingOutcomeCoding() {
     }
 }
 
-/// 録音から来た記入だけを、記録先に届かなかったとして断る記録先
-private struct OfflineRecordedWrites: Backend {
+/// 録音から来た記入だけを `error` で断る記録先
+private struct RejectingRecordedWrites: Backend {
     let base: DeviceBackend
+    let error: BackendError
 
     func writeRecordedJournalEntry(id: JournalEntryId, body: String, tags: [TagName], recording: Recording) async
         -> Result<JournalEntry, BackendError>
-    { .failure(.unreachable) }
+    { .failure(error) }
 
     func getCurrentSession() async -> Result<SessionSnapshot, BackendError> { await base.getCurrentSession() }
     func startSession(id: SessionEventId) async -> Result<SessionSnapshot, BackendError> {

@@ -81,6 +81,9 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
             relay: watch, model: model)
         self.recordings = recordings
         watch.receiveRecordings(into: recordings.folder) { recordings.settle() }
+        // 記録先が替わったら前の記録先の録音を断り、オンラインに戻ったら届かなかった録音を書き直す
+        model.recordStoreOpened = { recordings.settle() }
+        model.cameOnline = { recordings.settle() }
         // Watch の頼みは、そのときの記録先に通す（ログイン・ログアウトで替わる）
         watch.activate(
             recordStore: { [model] in (model.services.backend, model.services.recordStore) },

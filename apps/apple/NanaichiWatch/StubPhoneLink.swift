@@ -24,8 +24,10 @@
     ///   届くようになった Watch が、今の様子を確かめ終えるまでボタンを押せなくし、確かめられなければ頼み直すのを見る
     /// - `NANAICHI_WATCH_PHONE_REACHABLE_AFTER_RECORDING`: `unreachable` の iPhone が、Watch が録音を送ろうとしてから何秒後に
     ///   届くようになるか。届かないあいだの録音が録音ボタンの数に入り、届いたあとに記入になって消えるのを見る（Issue #74）
-    /// - `NANAICHI_WATCH_PHONE_ENDS_SILENTLY_AFTER`: Watch で開始したセッションを、何秒後に Watch に知らせずに iPhone の側で
-    ///   終えるか。Watch が古い表示のまま録音し、セッションが終わっていたと断られるのを見る（Issue #74）
+    /// - `NANAICHI_WATCH_PHONE_ENDS_SILENTLY_AFTER`: 開始したセッション（Watch でも iPhone の代わりの側でも）を、何秒後に
+    ///   Watch に知らせずに iPhone の側で終えるか。Watch が古い表示のまま録音し、セッションが終わっていたと断られるのを見る（Issue #74）
+    /// - `NANAICHI_WATCH_PHONE_HEARS_ONLY_FIRST`: 最初の録音だけを文字にし、あとの録音は言葉がなかったことにする。
+    ///   断られた知らせが2つ続けて出るのを、違う文言で見分ける（Issue #74）
     ///
     /// 録音は、iPhone のアプリと同じく `settleRecordings` で記録先に書く。文字にする代わりに、決まった本文にする
     final class StubPhoneLink: PhoneLink {
@@ -33,6 +35,9 @@
         private let reach: Mutex<PhoneReach>
         private let reachableAfterRecording: Mutex<Duration?>
         private let endsSilentlyAfter: Duration?
+        private let hearsOnlyFirst: Bool
+        /// 最初に文字にした録音のファイル名
+        private let firstHeard = Mutex<String?>(nil)
         private let recordings = AsyncStream<RecordingLinkEvent>.makeStream()
         /// `events()` で渡したストリーム。届くようになったことを、あとから知らせる
         private let continuation = Mutex<AsyncStream<PhoneLinkEvent>.Continuation?>(nil)
@@ -59,6 +64,7 @@
             endsSilentlyAfter = environment["NANAICHI_WATCH_PHONE_ENDS_SILENTLY_AFTER"].flatMap(Double.init).map {
                 .seconds($0)
             }
+            hearsOnlyFirst = environment["NANAICHI_WATCH_PHONE_HEARS_ONLY_FIRST"] != nil
             let startedAgo = StartedAgoClock(
                 behindMs: environment["NANAICHI_WATCH_PHONE_STARTED_AGO"].flatMap(Double.init).map { Int64($0 * 1000) } ?? 0,
                 clock: clock)
@@ -94,7 +100,9 @@
                 switch started {
                 case .success(let snapshot):
                     let received = Received(snapshot: snapshot, offset: await backend.clockOffset())
-                    continuation.yield(.message(.snapshot(PhoneSnapshot(received: received, recordStore: recordStore))))
+                    let message = PhoneMessage.snapshot(PhoneSnapshot(received: received, recordStore: recordStore))
+                    continuation.yield(.message(message))
+                    self.endSilently(message)
                 case .failure: break
                 }
             }
@@ -136,12 +144,25 @@
                 (try? phoneFolder.adopt(recording, audio: arrived)) != nil
             else { return }
             try? FileManager.default.removeItem(at: arrived)
-            Task { @MainActor [backend, recordStore, phoneFolder, recordings] in
+            Task { @MainActor [self, backend, recordStore, phoneFolder, recordings] in
                 await settleRecordings(
                     in: phoneFolder, recordStore: { (backend, recordStore.store) },
-                    transcribe: { _ in .text(Sensitive("録音した")) },
-                    tell: { recordings.continuation.yield(.outcome($0)) })
+                    transcribe: { self.transcribe($0) },
+                    tell: { outcome in
+                        recordings.continuation.yield(.outcome(outcome))
+                        return true
+                    })
             }
+        }
+
+        /// 文字にする代わりに、決まった本文にする（`NANAICHI_WATCH_PHONE_HEARS_ONLY_FIRST` なら、最初の録音のほかは空にする）
+        private func transcribe(_ audio: URL) -> Transcription {
+            let name = audio.lastPathComponent
+            let first = firstHeard.withLock { first in
+                if first == nil { first = name }
+                return first
+            }
+            return .text(Sensitive(!hearsOnlyFirst || first == name ? "録音した" : ""))
         }
 
         /// 届かない iPhone が、決めた秒数のあとに届くようになる（1回だけ）。Watch は届くようになったら残っている録音を送り直す
@@ -160,7 +181,7 @@
         }
 
         /// 開始したセッションを、決めた秒数のあとに Watch に知らせずに終える
-        private func endSilently(_ started: PhoneMessage) {
+        fileprivate func endSilently(_ started: PhoneMessage) {
             guard let endsSilentlyAfter, case .snapshot(let snapshot) = started,
                 case .session(_, _, let session, _) = snapshot.received.snapshot
             else { return }

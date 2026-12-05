@@ -121,6 +121,11 @@ final class WatchConnectivityPhoneLink: NSObject, PhoneLink, WCSessionDelegate, 
         guard let data = userInfo[WatchLinkCoding.recordingOutcomeKey] as? Data,
             let outcome = WatchLinkCoding.decode(RecordingOutcome.self, from: data)
         else { return }
+        // 結果が届いた録音を送り直している途中なら、やめる（iPhone で文字にし直さない）
+        for transfer in session.outstandingFileTransfers
+        where Self.recording(in: transfer.file.metadata)?.id == outcome.id {
+            transfer.cancel()
+        }
         recordings.continuation.yield(.outcome(outcome))
     }
 }

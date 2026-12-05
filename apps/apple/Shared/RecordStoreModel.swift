@@ -61,6 +61,11 @@ final class RecordStoreModel<Services: RecordStoreServices> {
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var online = true
+    /// 記録先を替えたとき（ログイン・ログアウト・ログインが切れた・アカウントを削除した）に呼ぶ。iPhone はこれで、
+    /// 前の記録先で残った Watch の録音を断る（Issue #74）
+    @ObservationIgnored var recordStoreOpened: () -> Void = {}
+    /// オフラインからオンラインに戻ったときに呼ぶ。iPhone はこれで、アカウントの記録先に届かずに残った Watch の録音を書き直す
+    @ObservationIgnored var cameOnline: () -> Void = {}
 
     /// 置いてあるトークンから記録先を決める。`makeServices` は記録先（とアカウントの記録先ならタスク）から画面の状態を作る
     init(
@@ -102,7 +107,10 @@ final class RecordStoreModel<Services: RecordStoreServices> {
     private func networkChanged(online: Bool) async {
         let wasOnline = self.online
         self.online = online
-        if online, !wasOnline { await checkSyncConnection() }
+        if online, !wasOnline {
+            cameOnline()
+            await checkSyncConnection()
+        }
     }
 
     /// 今すぐ繋がっているかを確かめる。アプリが前に来たときと、オンラインに戻ったときに呼ぶ
@@ -139,6 +147,7 @@ final class RecordStoreModel<Services: RecordStoreServices> {
         recordStore = store
         services = makeServices(backend, tasks)
         if wasRunning { running = Task { [services] in await services.run() } }
+        recordStoreOpened()
     }
 
     private func loadUser(_ signedIn: SignedIn, id: UUID) async {

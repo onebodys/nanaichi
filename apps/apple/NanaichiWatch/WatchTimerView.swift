@@ -17,11 +17,12 @@ struct WatchTimerView: View {
             case .idle, .preparing: timer
             }
         }
-        // 断られた録音とマイクの許可の知らせは、1つずつ重ねて出す
+        // 断られた録音とマイクの許可の知らせは、1つずつ重ねて出す。操作の失敗を出しているあいだは、閉じてから出す
         .alert(
-            recordings.notices.first ?? "",
+            recordings.notice ?? "",
             isPresented: Binding(
-                get: { !recordings.notices.isEmpty }, set: { if !$0 { recordings.dismissNotice() } })
+                get: { recordings.notice != nil && model.errorMessage == nil },
+                set: { if !$0 { recordings.dismissNotice() } })
         ) {
             Button("OK", role: .cancel) {}
         }
@@ -63,7 +64,7 @@ struct WatchTimerView: View {
                     }
                     // 録音は iPhone に届かないあいだもできる（ADR 0031）ので、操作のボタンを押せないときも押せる
                     RecordButton(unsettled: recordings.unsettled, inJournalPhase: isJournalPhase(state)) {
-                        recordings.start(shown: model.loading)
+                        recordings.start { model.loading }
                     }
                 }
             }

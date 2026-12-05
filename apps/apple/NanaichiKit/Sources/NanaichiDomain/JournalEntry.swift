@@ -36,6 +36,21 @@ public struct JournalEntryBody: Hashable, Sendable {
     }
 
     public func unwrap() -> String { text.unwrap() }
+
+    /// 長すぎれば上限で切った本文（Watch の録音を文字にした本文。言い直しを繰り返し文字にしたなど、Issue #74）。
+    /// 文字（書記素）の途中では切らない。空白だけなら nil
+    public static func truncating(_ input: String) -> JournalEntryBody? {
+        let trimmed = input.jsTrimmed
+        guard trimmed.jsLength > maxLength else { return JournalEntryBody(trimmed) }
+        var cut = ""
+        var length = 0
+        for character in trimmed {
+            length += character.utf16.count
+            guard length <= maxLength else { break }
+            cut.append(character)
+        }
+        return JournalEntryBody(cut)
+    }
 }
 
 /// 書いた時点のタイマーの状態のうち、記入に紐付けるもの（GLOSSARY の「ジャーナル記入」）。

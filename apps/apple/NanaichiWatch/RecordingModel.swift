@@ -26,8 +26,8 @@ final class RecordingModel {
     private(set) var remainingSeconds: Int
     /// iPhone で記入になっていない録音の数
     private(set) var unsettled = 0
-    /// 知らせ（断られた録音・マイクの許可）。1つずつ出す
-    private(set) var notices: [String] = []
+    /// 出している知らせ（断られた録音・マイクの許可）。1つずつ出す
+    private(set) var notice: String?
 
     @ObservationIgnored private let link: any PhoneLink
     @ObservationIgnored private let folder: RecordingFolder
@@ -35,11 +35,17 @@ final class RecordingModel {
     @ObservationIgnored private let clock: @Sendable () -> Instant
     @ObservationIgnored private let limitSeconds: Int
     @ObservationIgnored private var ticking: Task<Void, Never>?
+    /// 出すのを待っている知らせ
+    @ObservationIgnored private var waitingNotices: [String] = []
+    /// 閉じた知らせのあと、次の知らせを出すまで待っている
+    @ObservationIgnored private var betweenNotices = false
 
     /// 刻みの間隔。残り秒は秒単位なので、秒の変わり目から遅れても 1/4 秒まで
     private static let tick = Duration.milliseconds(250)
     /// 送れなかった録音を送り直すまでの待ち
     private static let resendAfter = Duration.seconds(30)
+    /// 知らせを閉じてから次の知らせを出すまでの間。閉じ終える前に出すと、次の知らせが出ないことがある
+    private static let noticeInterval = Duration.milliseconds(700)
 
     init(
         link: any PhoneLink, folder: RecordingFolder, recorder: any Recorder, clock: @escaping @Sendable () -> Instant,
@@ -51,6 +57,8 @@ final class RecordingModel {
         self.clock = clock
         self.limitSeconds = limitSeconds
         remainingSeconds = limitSeconds
+        // 録音中・消す途中に止められて、音声と添える情報がそろっていない録音を消してから数える
+        folder.removeIncomplete()
         unsettled = folder.recordings().count
     }
 
@@ -66,28 +74,35 @@ final class RecordingModel {
                     sendAll()
                 }
             case .outcome(let outcome):
-                if let reason = folder.resolve(outcome) { notices.append(recordingRefusalMessageOf(reason)) }
+                if let reason = folder.resolve(outcome) { announce(recordingRefusalMessageOf(reason)) }
                 unsettled = folder.recordings().count
             }
         }
     }
 
-    /// 録音ボタンを押した。画面に出している `shown` のセッションで録音し始める
-    func start(shown: PhoneSnapshotLoading) {
+    /// 録音ボタンを押した。画面に出しているセッション（`shown` で読む）で録音し始める。マイクの許可を尋ねているあいだに
+    /// セッションが終わった・記録先が替わったこともあるので、許可が決まってから読む
+    func start(shown: @escaping () -> PhoneSnapshotLoading) {
         guard state == .idle else { return }
         state = .preparing
         Task {
             guard await recorder.requestPermission() else {
                 state = .idle
-                notices.append(microphoneDeniedMessage)
+                announce(microphoneDeniedMessage)
                 return
             }
             let startedAt = clock()
-            guard let recording = WatchRecording.starting(shown: shown, deviceNow: startedAt, newId: newRecordingId),
-                (try? folder.prepare()) != nil, recorder.start(writingTo: folder.audioURL(of: recording.id))
+            guard let recording = WatchRecording.starting(shown: shown(), deviceNow: startedAt, newId: newRecordingId)
             else {
                 state = .idle
-                notices.append("録音を始められませんでした。")
+                announce("セッションが終わっていたので、録音しませんでした。")
+                return
+            }
+            guard (try? folder.prepare()) != nil, recorder.start(writingTo: folder.audioURL(of: recording.id)) else {
+                // 始められなかったときも、書きかけの音声を残さない
+                folder.remove(recording.id)
+                state = .idle
+                announce("録音を始められませんでした。")
                 return
             }
             state = .recording(recording, startedAt: startedAt)
@@ -113,7 +128,7 @@ final class RecordingModel {
         guard case .recording(let recording, _) = finishRecording() else { return }
         guard folder.hasAudio(recording.id), (try? folder.keep(recording)) != nil else {
             folder.remove(recording.id)
-            notices.append("録音を残せませんでした。")
+            announce("録音を残せませんでした。")
             return
         }
         unsettled = folder.recordings().count
@@ -144,10 +159,21 @@ final class RecordingModel {
         }
     }
 
-    /// いちばん前の知らせを読んだ
+    /// 知らせを出す。出している知らせがあれば、閉じたあとに出す
+    private func announce(_ text: String) {
+        if notice == nil, !betweenNotices { notice = text } else { waitingNotices.append(text) }
+    }
+
+    /// 出している知らせを読んだ。待っている知らせがあれば、閉じ終えるのを待ってから出す
     func dismissNotice() {
-        guard !notices.isEmpty else { return }
-        notices.removeFirst()
+        notice = nil
+        guard !waitingNotices.isEmpty, !betweenNotices else { return }
+        betweenNotices = true
+        Task {
+            try? await Task.sleep(for: Self.noticeInterval)
+            betweenNotices = false
+            if notice == nil, !waitingNotices.isEmpty { notice = waitingNotices.removeFirst() }
+        }
     }
 }
 

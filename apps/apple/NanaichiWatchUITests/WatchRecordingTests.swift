@@ -52,12 +52,12 @@ final class WatchRecordingTests: XCTestCase {
     }
 
     /// iPhone に届かないあいだも録音でき（操作のボタンは押せない）、録音ボタンに記入になっていない録音の数を出す。
-    /// 届くようになると送り直し、iPhone で記入になると数が消える。代わりの iPhone は、録音を送ろうとしてから 8 秒後に届くようになる
+    /// 届くようになると送り直し、iPhone で記入になると数が消える。代わりの iPhone は、録音を送ろうとしてから 20 秒後に届くようになる
     @MainActor
     func testRecordingWhileUnreachableIsSettledWhenReachable() {
         let app = launchWatch(
             phone: "unreachable",
-            environment: ["NANAICHI_WATCH_PHONE_STARTS_AFTER": "0", "NANAICHI_WATCH_PHONE_REACHABLE_AFTER_RECORDING": "8"])
+            environment: ["NANAICHI_WATCH_PHONE_STARTS_AFTER": "0", "NANAICHI_WATCH_PHONE_REACHABLE_AFTER_RECORDING": "20"])
         waitFor(app, "timer.phase", toRead: "集中")
         XCTAssertTrue(app.images["watch.unreachable"].exists)
         XCTAssertFalse(app.buttons["operation.Pause"].isEnabled, "iPhone に届かないのに一時停止を押せる")
@@ -69,9 +69,9 @@ final class WatchRecordingTests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 10), "録音の画面にならない")
         send.tap()
         waitForUnsettled(record, "value == '記入になっていない録音 1件'", timeout: 5)
-        attachScreenshot(named: "18-iPhone に届かないあいだの録音")
+        assertFitsOnScreen(app, screenshot: "18-iPhone に届かないあいだの録音")
 
-        XCTAssertTrue(app.images["watch.unreachable"].waitForNonExistence(timeout: 20), "iPhone に届くようにならない")
+        XCTAssertTrue(app.images["watch.unreachable"].waitForNonExistence(timeout: 40), "iPhone に届くようにならない")
         waitForUnsettled(record, "value == nil OR value == ''")
     }
 
@@ -94,6 +94,40 @@ final class WatchRecordingTests: XCTestCase {
         attachScreenshot(named: "19-断られた録音の知らせ")
         app.buttons["OK"].tap()
         XCTAssertTrue(notice.waitForNonExistence(timeout: 10), "知らせを閉じられない")
+        waitForUnsettled(record, "value == nil OR value == ''")
+    }
+
+    /// iPhone に届かないあいだに2回録音し、届いたあと2回とも断られると、知らせを1つずつ2回出す。
+    /// 代わりの iPhone は、始めたセッションを Watch に知らせずにすぐ終え（1つ目はセッションが終わっていたと断る）、
+    /// 2つ目は言葉がなかったことにし（言葉を聞き取れなかったと断る）、録音を送ろうとしてから 20 秒後に届くようになる
+    @MainActor
+    func testTwoRefusedRecordingsAreNotifiedOneByOne() {
+        let app = launchWatch(
+            phone: "unreachable",
+            environment: [
+                "NANAICHI_WATCH_PHONE_STARTS_AFTER": "0", "NANAICHI_WATCH_PHONE_ENDS_SILENTLY_AFTER": "0",
+                "NANAICHI_WATCH_PHONE_REACHABLE_AFTER_RECORDING": "20", "NANAICHI_WATCH_PHONE_HEARS_ONLY_FIRST": "1",
+            ])
+        waitFor(app, "timer.phase", toRead: "集中")
+        let record = app.buttons["watch.record"]
+        let send = app.buttons["recording.send"]
+        for _ in 0..<2 {
+            record.tap()
+            XCTAssertTrue(send.waitForExistence(timeout: 10), "録音の画面にならない")
+            send.tap()
+            XCTAssertTrue(record.waitForExistence(timeout: 10), "送ってもタイマーの画面に戻らない")
+        }
+        waitForUnsettled(record, "value == '記入になっていない録音 2件'", timeout: 5)
+
+        let ended = app.staticTexts["録音を記入にできませんでした。セッションが終わっていました。"]
+        let unheard = app.staticTexts["録音を記入にできませんでした。言葉を聞き取れませんでした。"]
+        XCTAssertTrue(ended.waitForExistence(timeout: 40), "1つ目の断られた知らせが出ない")
+        app.buttons["OK"].tap()
+        XCTAssertTrue(unheard.waitForExistence(timeout: 10), "2つ目の断られた知らせが出ない")
+        XCTAssertFalse(ended.exists, "1つ目の知らせが閉じない")
+        attachScreenshot(named: "21-2つ目の断られた録音の知らせ")
+        app.buttons["OK"].tap()
+        XCTAssertTrue(unheard.waitForNonExistence(timeout: 10), "2つ目の知らせを閉じられない")
         waitForUnsettled(record, "value == nil OR value == ''")
     }
 

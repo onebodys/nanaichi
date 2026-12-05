@@ -9,27 +9,27 @@ struct RecordButton: View {
     let action: () -> Void
 
     var body: some View {
-        let button = Button(action: action) {
-            Image(systemName: "mic.fill")
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .topTrailing) {
-                    if unsettled > 0 {
-                        Text("\(unsettled)")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 3)
-                            // ジャーナルの色で塗ったボタンの上でも見えるよう白にする
-                            .background(Capsule().fill(.white))
-                            .offset(x: 6, y: -6)
-                            // 数は録音ボタンの値として読む
-                            .accessibilityHidden(true)
-                    }
-                }
-        }
-        .accessibilityLabel("録音")
-        .accessibilityValue(unsettled > 0 ? "記入になっていない録音 \(unsettled)件" : "")
-        .accessibilityIdentifier("watch.record")
+        styled(Button(action: action) { icon.frame(maxWidth: .infinity) })
+            .accessibilityLabel("録音")
+            .accessibilityValue(unsettled > 0 ? "記入になっていない録音 \(unsettled)件" : "")
+            .accessibilityIdentifier("watch.record")
+    }
+
+    /// マイクのアイコンと、記入になっていない録音の数（右上に小さく）。1つの文字の並びにして、ボタンの中身を1つの要素にする
+    /// （アイコンと数を別々のビューで重ねると、それぞれが別の要素になってボタンと重なる）
+    private var icon: Text {
+        let mic = Text(Image(systemName: "mic.fill"))
+        guard unsettled > 0 else { return mic }
+        return mic
+            + Text(" \(unsettled)")
+            .font(.system(size: 12, weight: .bold, design: .rounded))
+            // ジャーナルの色で塗ったボタンの上では白にする
+            .foregroundStyle(inJournalPhase ? Color.white : Color.orange)
+            .baselineOffset(8)
+    }
+
+    @ViewBuilder
+    private func styled(_ button: some View) -> some View {
         if inJournalPhase {
             button.buttonStyle(.borderedProminent).tint(PhaseStyle.journal.color)
         } else {

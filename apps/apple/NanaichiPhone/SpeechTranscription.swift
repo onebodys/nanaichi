@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreMedia
 import NanaichiDomain
 import NanaichiWatchLink
 import Speech
@@ -19,17 +20,37 @@ func transcribeOnDevice(_ audio: URL) async -> Transcription {
         if let installation = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await installation.downloadAndInstall()
         }
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
-        async let text = transcriber.results.reduce(into: "") { text, result in
-            text += String(result.text.characters)
-        }
-        if let end = try await analyzer.analyzeSequence(from: file) {
-            try await analyzer.finalizeAndFinish(through: end)
-        } else {
-            await analyzer.cancelAndFinishNow()
-        }
-        return .text(Sensitive(try await text))
     } catch {
         return .unavailable
     }
+    let analyzer = SpeechAnalyzer(modules: [transcriber])
+    // 文字は別のタスクで集める。解析に失敗したとき・音声がなかったときは、解析を閉じても文字の流れが終わらないことがあるので、
+    // 待たずに戻る（待つと、あとの録音を文字にできなくなる）
+    let collecting = Task { try await transcriber.results.reduce(into: "") { $0 += String($1.text.characters) } }
+    let end: CMTime?
+    do {
+        end = try await analyzer.analyzeSequence(from: file)
+    } catch {
+        await stop(analyzer, collecting)
+        return .unavailable
+    }
+    guard let end else {
+        // 音声がなかった（録音がすぐ止まった）
+        await stop(analyzer, collecting)
+        return .unreadable
+    }
+    do {
+        try await analyzer.finalizeAndFinish(through: end)
+    } catch {
+        await stop(analyzer, collecting)
+        return .unavailable
+    }
+    guard let text = try? await collecting.value else { return .unavailable }
+    return .text(Sensitive(text))
+}
+
+/// 解析を閉じ、文字を集めるのをやめる
+private func stop(_ analyzer: SpeechAnalyzer, _ collecting: Task<String, any Error>) async {
+    await analyzer.cancelAndFinishNow()
+    collecting.cancel()
 }
