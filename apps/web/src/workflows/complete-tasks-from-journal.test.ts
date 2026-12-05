@@ -4,6 +4,7 @@ import * as v from "valibot";
 import { JournalEntryBody, JournalEntryId, type JournalEntry } from "../domain/journal-entry.ts";
 import { SessionId } from "../domain/session.ts";
 import { Task, TaskId, TaskTitle } from "../domain/task.ts";
+import { TaskFlag } from "../domain/task-flag.ts";
 import type { TaskSetting } from "../domain/task-setting.ts";
 import { DAILY_DECISION_LIMIT } from "../domain/task-decision.ts";
 import { prepareCompletionFromJournal } from "./complete-tasks-from-journal.ts";
@@ -35,10 +36,26 @@ const depsWith = (setting: TaskSetting) => ({
 });
 
 describe("ジャーナルからの完了を始める前の判断", () => {
+  test("ToDo の機能フラグがオフなら、ToDo の設定が有効でも、何も読まず、判断を始めたとも記録しない", () => {
+    const deps = {
+      ...depsWith({ kind: "Enabled" }),
+      loadTaskSetting: vi.fn(() => ({ kind: "Enabled" }) as const),
+    };
+
+    const result = prepareCompletionFromJournal(deps)(entry, TaskFlag.off, NOW);
+
+    expect(result).toEqual(Result.fail({ kind: "TaskFlagOff" }));
+    expect(deps.loadTaskSetting).not.toHaveBeenCalled();
+    expect(deps.hasDecisionRun).not.toHaveBeenCalled();
+    expect(deps.listTasks).not.toHaveBeenCalled();
+    expect(deps.countDecisionRunsSince).not.toHaveBeenCalled();
+    expect(deps.startDecisionRun).not.toHaveBeenCalled();
+  });
+
   test("ToDo の設定が無効なら、タスクも判断の回数も読まず、判断を始めたとも記録しない", () => {
     const deps = depsWith({ kind: "Disabled" });
 
-    const result = prepareCompletionFromJournal(deps)(entry, NOW);
+    const result = prepareCompletionFromJournal(deps)(entry, TaskFlag.on, NOW);
 
     expect(result).toEqual(Result.fail({ kind: "TasksDisabled" }));
     expect(deps.hasDecisionRun).not.toHaveBeenCalled();
@@ -50,7 +67,7 @@ describe("ジャーナルからの完了を始める前の判断", () => {
   test("ToDo の設定が有効なら、未完了のタスクを判断モデルに渡すものとして用意し、判断を始めたと記録する", () => {
     const deps = depsWith({ kind: "Enabled" });
 
-    const result = prepareCompletionFromJournal(deps)(entry, NOW);
+    const result = prepareCompletionFromJournal(deps)(entry, TaskFlag.on, NOW);
 
     expect(result).toEqual(
       Result.succeed({ entryId: entry.id, body: entry.body, openTasks: [openTask] }),
@@ -61,7 +78,7 @@ describe("ジャーナルからの完了を始める前の判断", () => {
   test("未完了のタスクがなければ、判断を始めたと記録せず NoOpenTasks を返す", () => {
     const deps = { ...depsWith({ kind: "Enabled" }), listTasks: vi.fn(() => []) };
 
-    const result = prepareCompletionFromJournal(deps)(entry, NOW);
+    const result = prepareCompletionFromJournal(deps)(entry, TaskFlag.on, NOW);
 
     expect(result).toEqual(Result.fail({ kind: "NoOpenTasks" }));
     expect(deps.startDecisionRun).not.toHaveBeenCalled();
@@ -73,7 +90,7 @@ describe("ジャーナルからの完了を始める前の判断", () => {
       countDecisionRunsSince: vi.fn(() => DAILY_DECISION_LIMIT),
     };
 
-    const result = prepareCompletionFromJournal(deps)(entry, NOW);
+    const result = prepareCompletionFromJournal(deps)(entry, TaskFlag.on, NOW);
 
     expect(result).toEqual(Result.fail({ kind: "DailyLimitReached" }));
     expect(deps.startDecisionRun).not.toHaveBeenCalled();
@@ -85,7 +102,7 @@ describe("ジャーナルからの完了を始める前の判断", () => {
       countDecisionRunsSince: vi.fn(() => DAILY_DECISION_LIMIT - 1),
     };
 
-    const result = prepareCompletionFromJournal(deps)(entry, NOW);
+    const result = prepareCompletionFromJournal(deps)(entry, TaskFlag.on, NOW);
 
     expect(Result.isSuccess(result)).toBe(true);
     expect(deps.startDecisionRun).toHaveBeenCalledWith(entry.id, NOW);
@@ -94,7 +111,7 @@ describe("ジャーナルからの完了を始める前の判断", () => {
   test("すでに判断を始めた記入なら、タスクを読まず、判断を始めたと記録し直さず AlreadyDecided を返す", () => {
     const deps = { ...depsWith({ kind: "Enabled" }), hasDecisionRun: vi.fn(() => true) };
 
-    const result = prepareCompletionFromJournal(deps)(entry, NOW);
+    const result = prepareCompletionFromJournal(deps)(entry, TaskFlag.on, NOW);
 
     expect(result).toEqual(Result.fail({ kind: "AlreadyDecided", entryId: entry.id }));
     expect(deps.hasDecisionRun).toHaveBeenCalledWith(entry.id);
@@ -118,7 +135,7 @@ describe("ジャーナルからの完了を始める前の判断", () => {
       listTasks: vi.fn(() => [openTask, completed, newer]),
     };
 
-    const result = prepareCompletionFromJournal(deps)(entry, NOW);
+    const result = prepareCompletionFromJournal(deps)(entry, TaskFlag.on, NOW);
 
     expect(Result.unwrap(result).openTasks).toEqual([newer, openTask]);
   });
@@ -127,7 +144,7 @@ describe("ジャーナルからの完了を始める前の判断", () => {
     const completed = Task.complete(openTask, { kind: "Manual" }, NOW);
     const deps = { ...depsWith({ kind: "Enabled" }), listTasks: vi.fn(() => [completed]) };
 
-    const result = prepareCompletionFromJournal(deps)(entry, NOW);
+    const result = prepareCompletionFromJournal(deps)(entry, TaskFlag.on, NOW);
 
     expect(result).toEqual(Result.fail({ kind: "NoOpenTasks" }));
     expect(deps.startDecisionRun).not.toHaveBeenCalled();

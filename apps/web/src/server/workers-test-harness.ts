@@ -83,10 +83,78 @@ const fakeRateLimiter = (name: string): RateLimit => ({
   },
 });
 
+/**
+ * テストでの ToDo の機能フラグ（ADR 0038）。ふだんは本物の binding（wrangler.jsonc の `flagship`）が、空のローカルの
+ * フラグストアで評価し、既定値のオフを返す。テストはユーザーごとにオンにでき（`turnOnTaskFlagFor`）、評価の失敗も起こせる
+ * （`breakTaskFlag`）。そのために `getBooleanValue` だけを差し替え、オンにした人のほかは本物に任せる
+ */
+type TaskFlagEvaluation =
+  | Readonly<{ kind: "ByUserId" }>
+  | Readonly<{ kind: "OnForEveryone" }>
+  | Readonly<{ kind: "Throws" }>;
+
+const taskFlags: {
+  onFor: Set<string>;
+  evaluation: TaskFlagEvaluation;
+  /** 評価に渡された context。メールアドレスを渡していないことを確かめる */
+  contexts: Array<FlagshipEvaluationContext>;
+} = { onFor: new Set(), evaluation: { kind: "ByUserId" }, contexts: [] };
+
+const fakeFlags = (real: Flagship): Flagship =>
+  new Proxy(real, {
+    get: (target, property) =>
+      property === "getBooleanValue"
+        ? async (flagKey: string, defaultValue: boolean, context?: FlagshipEvaluationContext) => {
+            taskFlags.contexts.push(context ?? {});
+            switch (taskFlags.evaluation.kind) {
+              case "Throws":
+                throw new Error("Flagship に届かない（テストの偽物）");
+              case "OnForEveryone":
+                return true;
+              case "ByUserId": {
+                const userId = context?.["userId"];
+                return typeof userId === "string" && taskFlags.onFor.has(userId)
+                  ? true
+                  : target.getBooleanValue(flagKey, defaultValue, context);
+              }
+            }
+          }
+        : Reflect.get(target, property),
+  });
+
+/** このテストのあいだ、ユーザー `userId` の ToDo の機能フラグをオンにする。`afterEach` の `resetStorage` で戻る */
+export const turnOnTaskFlagFor = (userId: string): void => {
+  taskFlags.onFor.add(userId);
+};
+
+/**
+ * このテストのあいだ、すべてのユーザーの ToDo の機能フラグをオンにする。フラグではなくタスクの記録を確かめるテストで、
+ * ログインのたびにユーザーが変わるときに使う。`resetStorage` で戻る
+ */
+export const turnOnTaskFlagForEveryone = (): void => {
+  taskFlags.evaluation = { kind: "OnForEveryone" };
+};
+
+/** オンにしたユーザー `userId` の ToDo の機能フラグを、オフ（ローカルのフラグストアの既定値）に戻す */
+export const turnOffTaskFlagFor = (userId: string): void => {
+  taskFlags.onFor.delete(userId);
+};
+
+/** このテストのあいだ、ToDo の機能フラグの評価を、オンにした人も含めて例外にする。`resetStorage` で戻る */
+export const breakTaskFlag = (): void => {
+  taskFlags.evaluation = { kind: "Throws" };
+};
+
+/** ToDo の機能フラグの評価に渡された context（評価した順） */
+export const taskFlagContexts = (): ReadonlyArray<FlagshipEvaluationContext> => [
+  ...taskFlags.contexts,
+];
+
 const testEnv: Env = {
   ...env,
   USER_RATE_LIMITER: fakeRateLimiter("user"),
   NATIVE_AUTH_RATE_LIMITER: fakeRateLimiter("native-auth"),
+  FLAGS: fakeFlags(env.FLAGS),
 };
 
 /** このテストのあいだ、レート制限の上限を、制限の種類とキーごとに `limit` 回にする。`afterEach` の `resetStorage` で戻る */
@@ -95,12 +163,15 @@ export const limitRequestsTo = (limit: number): void => {
 };
 
 /**
- * D1 と UserDO の中身を消し、レート制限の上限と数を戻す。
+ * D1 と UserDO の中身を消し、レート制限の上限と数と、ToDo の機能フラグを戻す。
  * テスト同士でユーザーやセッションが混ざらないよう `afterEach` で呼ぶ
  */
 export const resetStorage = (): Promise<void> => {
   rateLimit.limit = Number.POSITIVE_INFINITY;
   rateLimit.counts.clear();
+  taskFlags.onFor.clear();
+  taskFlags.evaluation = { kind: "ByUserId" };
+  taskFlags.contexts.length = 0;
   return reset();
 };
 

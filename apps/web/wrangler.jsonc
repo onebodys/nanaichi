@@ -49,5 +49,8 @@
   // つながる（ローカルの代用品がない）ので、開発サーバーとテストでは vite.config.ts / vitest.workers.config.ts が
   // 既定で切り離している
   "ai": { "binding": "AI" },
+  // 機能フラグ（Cloudflare Flagship、ADR 0038）。ToDo の機能フラグ `tasks` をユーザーの ID で評価する。
+  // 開発サーバーとテストでは、空から始まるローカルのフラグストアにつながり、フラグはオフ（既定値）になる
+  "flagship": [{ "binding": "FLAGS" }],
   "observability": { "enabled": true },
 }

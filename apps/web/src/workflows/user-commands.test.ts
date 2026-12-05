@@ -25,6 +25,7 @@ import type { ClosedSession } from "../domain/session-record.ts";
 import type { SyncMessage } from "../domain/sync-message.ts";
 import type { TagName } from "../domain/tag.ts";
 import type { FinishDecisionRun } from "../domain/task-decision.ts";
+import { TaskFlag } from "../domain/task-flag.ts";
 import { TaskSetting } from "../domain/task-setting.ts";
 import { Probability, TaskId, type Task, type TaskJudgment } from "../domain/task.ts";
 import { getAdvanceMode } from "./get-advance-mode.ts";
@@ -835,13 +836,13 @@ describe("タスクの一覧", () => {
 
 describe("ToDo の設定", () => {
   test("変えたことがなければ ToDo の設定は無効", () => {
-    expect(getTaskSetting(newStore())()).toEqual(Result.succeed({ kind: "Disabled" }));
+    expect(getTaskSetting(newStore())(TaskFlag.on)).toEqual(Result.succeed({ kind: "Disabled" }));
   });
 
   test("ToDo の設定を有効にすると記録し、ToDo の設定の変化を知らせる", () => {
     const store = newStore();
 
-    const result = changeTaskSettingCommand(store)({ kind: "Enabled" });
+    const result = changeTaskSettingCommand(store)({ kind: "Enabled" }, TaskFlag.on);
 
     expect(result).toEqual(
       Result.succeed({
@@ -849,27 +850,27 @@ describe("ToDo の設定", () => {
         messages: [{ kind: "TaskSettingChanged", setting: { kind: "Enabled" } }],
       }),
     );
-    expect(getTaskSetting(store)()).toEqual(Result.succeed({ kind: "Enabled" }));
+    expect(getTaskSetting(store)(TaskFlag.on)).toEqual(Result.succeed({ kind: "Enabled" }));
   });
 
   test("有効にした ToDo の設定を無効に戻すと記録し、ToDo の設定の変化を知らせる", () => {
     const store = newStore();
-    changeTaskSettingCommand(store)({ kind: "Enabled" });
+    changeTaskSettingCommand(store)({ kind: "Enabled" }, TaskFlag.on);
 
-    const result = changeTaskSettingCommand(store)({ kind: "Disabled" });
+    const result = changeTaskSettingCommand(store)({ kind: "Disabled" }, TaskFlag.on);
 
     expect(Result.unwrap(result).messages).toEqual([
       { kind: "TaskSettingChanged", setting: { kind: "Disabled" } },
     ]);
-    expect(getTaskSetting(store)()).toEqual(Result.succeed({ kind: "Disabled" }));
+    expect(getTaskSetting(store)(TaskFlag.on)).toEqual(Result.succeed({ kind: "Disabled" }));
   });
 
   test("いまと同じ ToDo の設定にしても記録を変えず、何も知らせない", () => {
     const store = newStore();
-    changeTaskSettingCommand(store)({ kind: "Enabled" });
+    changeTaskSettingCommand(store)({ kind: "Enabled" }, TaskFlag.on);
     const before = store.currentRevision();
 
-    const result = changeTaskSettingCommand(store)({ kind: "Enabled" });
+    const result = changeTaskSettingCommand(store)({ kind: "Enabled" }, TaskFlag.on);
 
     expect(result).toEqual(Result.succeed({ value: { kind: "Enabled" }, messages: [] }));
     expect(store.currentRevision()).toBe(before);
@@ -878,10 +879,46 @@ describe("ToDo の設定", () => {
   test("入力が不正なら失敗し、ToDo の設定は変わらない", () => {
     const store = newStore();
 
-    const result = changeTaskSettingCommand(store)({ kind: "On" });
+    const result = changeTaskSettingCommand(store)({ kind: "On" }, TaskFlag.on);
 
     expect(Result.isFailure(result) && result.error.kind).toBe("ValidationError");
-    expect(getTaskSetting(store)()).toEqual(Result.succeed({ kind: "Disabled" }));
+    expect(getTaskSetting(store)(TaskFlag.on)).toEqual(Result.succeed({ kind: "Disabled" }));
+  });
+
+  test("ToDo の機能フラグがオフなら、有効にしてある ToDo の設定も無効と見せる", () => {
+    const store = newStore();
+    changeTaskSettingCommand(store)({ kind: "Enabled" }, TaskFlag.on);
+
+    expect(getTaskSetting(store)(TaskFlag.off)).toEqual(Result.succeed({ kind: "Disabled" }));
+  });
+
+  test("ToDo の機能フラグがオフなら、ToDo の設定を有効にできず、記録も変わらない", () => {
+    const store = newStore();
+    const before = store.currentRevision();
+
+    const result = changeTaskSettingCommand(store)({ kind: "Enabled" }, TaskFlag.off);
+
+    expect(result).toEqual(Result.fail({ kind: "TaskFlagOff" }));
+    expect(store.currentRevision()).toBe(before);
+    expect(getTaskSetting(store)(TaskFlag.on)).toEqual(Result.succeed({ kind: "Disabled" }));
+  });
+
+  test("ToDo の機能フラグがオフの人が ToDo の設定を無効にしても、記録した設定は変えず、何も知らせない", () => {
+    const store = newStore();
+    changeTaskSettingCommand(store)({ kind: "Enabled" }, TaskFlag.on);
+    const before = store.currentRevision();
+
+    const result = changeTaskSettingCommand(store)({ kind: "Disabled" }, TaskFlag.off);
+
+    expect(result).toEqual(Result.succeed({ value: { kind: "Disabled" }, messages: [] }));
+    expect(store.currentRevision()).toBe(before);
+    expect(getTaskSetting(store)(TaskFlag.on)).toEqual(Result.succeed({ kind: "Enabled" }));
+  });
+
+  test("ToDo の機能フラグがオフでも、入力が不正なら ValidationError で断る", () => {
+    const result = changeTaskSettingCommand(newStore())({ kind: "On" }, TaskFlag.off);
+
+    expect(Result.isFailure(result) && result.error.kind).toBe("ValidationError");
   });
 });
 

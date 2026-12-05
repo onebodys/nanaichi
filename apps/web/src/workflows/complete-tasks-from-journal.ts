@@ -18,6 +18,7 @@ import {
   type OpenTask,
   type SaveTask,
 } from "../domain/task.ts";
+import { TaskFlag } from "../domain/task-flag.ts";
 import type { LoadTaskSetting } from "../domain/task-setting.ts";
 
 /**
@@ -32,6 +33,8 @@ import type { LoadTaskSetting } from "../domain/task-setting.ts";
 
 /** 判断しない理由。どれも想定内で、記入には影響しない */
 export type NotDecided =
+  /** ToDo の機能フラグがオフ。判断モデルを呼ばない（ADR 0038） */
+  | Readonly<{ kind: "TaskFlagOff" }>
   /** ToDo の設定が無効。判断モデルを呼ばない（ADR 0027） */
   | Readonly<{ kind: "TasksDisabled" }>
   /** 未完了のタスクがない。判断モデルを呼ばない */
@@ -55,6 +58,9 @@ export type PrepareCompletionDeps = Readonly<{
   countDecisionRunsSince: CountDecisionRunsSince;
   startDecisionRun: StartDecisionRun;
 }>;
+
+const ensureFlagOn = (flag: TaskFlag) => (): Result.Result<void, NotDecided> =>
+  TaskFlag.ensureOn(flag);
 
 const ensureEnabled = (deps: PrepareCompletionDeps) => (): Result.Result<void, NotDecided> =>
   deps.loadTaskSetting().kind === "Enabled"
@@ -87,15 +93,16 @@ const ensureWithinDailyLimit =
 /**
  * 記入を書いたあと、判断モデルに渡すものを用意する。
  *
- * ToDo の設定が有効であることの確認（無効なら何も読まず、判断モデルも呼ばない）
- * → すでに判断した記入でないことの確認 → 未完了のタスクの読み込み（なければ判断しない）
+ * ToDo の機能フラグがオンであることの確認 → ToDo の設定が有効であることの確認（どちらかでなければ何も読まず、
+ * 判断モデルも呼ばない）→ すでに判断した記入でないことの確認 → 未完了のタスクの読み込み（なければ判断しない）
  * → 今日の判断の回数が上限を超えないことの確認 → 判断を始めたと記録。
  */
 export const prepareCompletionFromJournal =
   (deps: PrepareCompletionDeps) =>
-  (entry: JournalEntry, now: Date): Result.Result<PreparedDecision, NotDecided> =>
+  (entry: JournalEntry, flag: TaskFlag, now: Date): Result.Result<PreparedDecision, NotDecided> =>
     Result.pipe(
       Result.do(),
+      Result.andThrough(ensureFlagOn(flag)),
       Result.andThrough(ensureEnabled(deps)),
       Result.andThrough(() => ensureNotDecided(deps)(entry.id)),
       Result.bind("openTasks", loadOpenTasks(deps)),

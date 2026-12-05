@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyOf, respond, userDOOf } from "./api-response.ts";
 import type { AppEnv } from "./hono-context.ts";
+import { taskFlagOf } from "./task-flag.ts";
 
 /**
  * ジャーナル記入・タグ・タイムライン・ジャーナル記入の見返し・スタッツの API。`requireSession` の後ろにつなぐ（app.ts）。
@@ -9,8 +10,9 @@ import type { AppEnv } from "./hono-context.ts";
  * 書いた時刻はサーバー（UserDO）が受け付けた時刻で記録する（ADR 0010）。
  */
 export const journalRoutes = new Hono<AppEnv>()
+  // 書いたあとに判断モデルを呼ぶかは、ToDo の機能フラグでも決まる（ADR 0038）。UserDO はフラグを評価できないので、ここで評価して渡す
   .post("/journal-entries", async (c) =>
-    respond(c, await userDOOf(c).writeJournalEntry(await bodyOf(c))),
+    respond(c, await userDOOf(c).writeJournalEntry(await bodyOf(c), await taskFlagOf(c))),
   )
   .patch("/journal-entries/:id", async (c) =>
     respond(c, await userDOOf(c).editJournalEntry(c.req.param("id"), await bodyOf(c))),

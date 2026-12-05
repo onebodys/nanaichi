@@ -10,7 +10,14 @@ import {
   signInNatively,
   startNativeSignIn,
 } from "./native-auth-test-flow.ts";
-import { prepareDatabase, request, resetStorage, signInAs } from "./workers-test-harness.ts";
+import {
+  prepareDatabase,
+  request,
+  resetStorage,
+  signInAs,
+  turnOffTaskFlagFor,
+  turnOnTaskFlagFor,
+} from "./workers-test-harness.ts";
 
 /**
  * 前の版のアプリが送るリクエストの例（`fixtures/api-requests/`）を本番と同じ経路に送り、断られないことを確かめる。
@@ -91,13 +98,17 @@ const STARTED_AT = Date.UTC(2100, 0, 1, 0, 0, 0);
 const passTo = (minutes: number) => vi.setSystemTime(STARTED_AT + minutes * 60_000);
 
 let cookie: string;
+let userId: string;
 
 /**
  * ログインして cookie を返す。ネイティブのログインの流れでは Google のログインの代わりに流れの途中で呼ぶ
  * （流れを始めたあとにログインしたセッションだけを受け付ける）
  */
-const signIn = async (): Promise<string> =>
-  (await signInAs("me@example.com")).headers.get("cookie") ?? "";
+const signIn = async (): Promise<string> => {
+  const signedIn = await signInAs("me@example.com");
+  userId = signedIn.userId;
+  return signedIn.headers.get("cookie") ?? "";
+};
 
 const send = (
   method: string,
@@ -311,6 +322,9 @@ beforeEach(async () => {
   passTo(0);
   await prepareDatabase();
   cookie = await signIn();
+  // 前の版のアプリは ToDo の機能フラグ（ADR 0038）を知らない。タスクの例は、フラグがオンの人として断られないことを確かめる。
+  // オフの人への答えは、下の「ToDo の機能フラグがオフの人」で確かめる
+  turnOnTaskFlagFor(userId);
 });
 
 afterEach(async () => {
@@ -355,4 +369,46 @@ describe("前の版のアプリのリクエストの例", () => {
       },
     );
   });
+});
+
+/** ToDo の機能フラグに関わる例のファイル。オフの人への答えを、エンドポイントごとに決める */
+const TASK_SETTING_FILES = ["settings-tasks.get.json", "settings-tasks.put.json"];
+const isTaskApiFile = (file: string) => file.startsWith("tasks");
+const TaskSettingBodySchema = v.object({ kind: v.picklist(["Enabled", "Disabled"]) });
+
+describe("ToDo の機能フラグがオフの人に、前の版のアプリが送る ToDo の例", () => {
+  const cases = files
+    .filter(({ file }) => TASK_SETTING_FILES.includes(file) || isTaskApiFile(file))
+    .flatMap(({ file, endpoint, signedIn, requests }) =>
+      requests.flatMap((example) =>
+        credentialsOf(signedIn, example).map((credential) => ({
+          file,
+          endpoint,
+          example,
+          credential,
+        })),
+      ),
+    );
+
+  test.each(cases)(
+    "$file の $example.name（$credential）は、ToDo を無効と見せるか 403 で断る",
+    async ({ file, endpoint, example, credential }) => {
+      const [method = ""] = endpoint.split(" ");
+      const prepare = preparations[endpoint] ?? (async (unchanged: Example) => unchanged);
+      const { path, body } = await prepare(example);
+      const headers = await headersFor(credential, example);
+      // 用意（タスクを作るなど）はフラグがオンのうちに済ませ、オフにしてから例を送る
+      turnOffTaskFlagFor(userId);
+
+      const res = await send(method, path, { headers, body });
+
+      const setting = v.safeParse(TaskSettingBodySchema, body);
+      const enabling = setting.success && setting.output.kind === "Enabled";
+      expect({ status: res.status, body: await res.json() }).toEqual(
+        isTaskApiFile(file) || enabling
+          ? { status: 403, body: { error: "TASK_FLAG_OFF" } }
+          : { status: 200, body: { kind: "Disabled" } },
+      );
+    },
+  );
 });

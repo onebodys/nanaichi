@@ -25,13 +25,18 @@ import {
   TaskJsonSchema,
   TaskListJsonSchema,
 } from "../domain/task.ts";
+import { evaluateTaskFlag } from "./task-flag.ts";
 import {
+  breakTaskFlag,
   eventually,
   listenSync,
   prepareDatabase,
   request,
   resetStorage,
   signInAs,
+  taskFlagContexts,
+  turnOffTaskFlagFor,
+  turnOnTaskFlagFor,
 } from "./workers-test-harness.ts";
 
 // 時計の扱いは journal-api.workers.test.ts と同じ。alarm がすぐ鳴らないよう、本当の時計より先の時刻でテストする
@@ -48,6 +53,8 @@ beforeEach(async () => {
   vi.setSystemTime(STARTED_AT);
   await prepareDatabase();
   ({ headers, userId } = await signInAs("me@example.com"));
+  // ToDo を使うのは ToDo の機能フラグがオンの人だけ（ADR 0038）。オフの人の振る舞いは「ToDo の機能フラグ」で確かめる
+  turnOnTaskFlagFor(userId);
 });
 
 afterEach(async () => {
@@ -378,6 +385,131 @@ describe("ToDo の設定", () => {
     await writeEntry("ログイン画面のバグ修正が完了した");
 
     await eventually(() => expect(calls).toHaveLength(1));
+  });
+});
+
+const MeFeaturesSchema = v.object({ features: v.object({ tasks: v.boolean() }) });
+const tasksFeatureNow = async () =>
+  v.parse(MeFeaturesSchema, await (await request("/api/me", { headers })).json()).features.tasks;
+
+describe("ToDo の機能フラグ", () => {
+  test("テストでオンにしていない人は、空のローカルのフラグストアで評価され、オフになる", async () => {
+    const someone = await signInAs("someone@example.com");
+
+    expect(await evaluateTaskFlag(env.FLAGS, someone.userId)).toEqual({ kind: "Off" });
+    const res = await request("/api/me", { headers: someone.headers });
+    expect(v.parse(MeFeaturesSchema, await res.json()).features).toEqual({ tasks: false });
+  });
+
+  test("GET /api/me は、ToDo の機能フラグの結果を features.tasks で返す", async () => {
+    expect(await tasksFeatureNow()).toBe(true);
+
+    turnOffTaskFlagFor(userId);
+
+    expect(await tasksFeatureNow()).toBe(false);
+  });
+
+  test("評価にはユーザーの ID だけを渡し、メールアドレスは渡さない", async () => {
+    await request("/api/me", { headers });
+    await getTaskSetting();
+
+    expect(taskFlagContexts()).toEqual([{ userId }, { userId }]);
+  });
+
+  test("オフなら、有効にしてある ToDo の設定も無効と見える", async () => {
+    await enableTasks();
+
+    turnOffTaskFlagFor(userId);
+
+    expect(await taskSettingNow()).toEqual({ kind: "Disabled" });
+  });
+
+  test("オフなら、ToDo の設定を有効にする変更を 403 で断り、設定は変わらない", async () => {
+    turnOffTaskFlagFor(userId);
+
+    const res = await enableTasks();
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "TASK_FLAG_OFF" });
+    turnOnTaskFlagFor(userId);
+    expect(await taskSettingNow()).toEqual({ kind: "Disabled" });
+  });
+
+  test("オフの人が ToDo の設定を無効にしても、記録した設定は変えず、同期メッセージも送らない", async () => {
+    await enableTasks();
+    const { received, flush } = await connect();
+    turnOffTaskFlagFor(userId);
+
+    const res = await putTaskSetting({ kind: "Disabled" });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ kind: "Disabled" });
+    await flush();
+    expect(received).toEqual([]);
+    turnOnTaskFlagFor(userId);
+    expect(await taskSettingNow()).toEqual({ kind: "Enabled" });
+  });
+
+  test.each([
+    ["GET", "/api/tasks"],
+    ["POST", "/api/tasks"],
+    ["PATCH", `/api/tasks/${crypto.randomUUID()}`],
+    ["POST", `/api/tasks/${crypto.randomUUID()}/complete`],
+    ["POST", `/api/tasks/${crypto.randomUUID()}/reopen`],
+    ["DELETE", `/api/tasks/${crypto.randomUUID()}`],
+  ])("オフなら、%s %s を 403 で断る", async (method, path) => {
+    turnOffTaskFlagFor(userId);
+
+    const res = await request(
+      path,
+      withBody(method, method === "GET" ? undefined : { id: crypto.randomUUID(), title: "x" }),
+    );
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "TASK_FLAG_OFF" });
+  });
+
+  test("オフの間も ToDo の設定とタスクは消えず、オンに戻すと元のまま読める", async () => {
+    await enableTasks();
+    const id = await newTask("README の更新");
+    turnOffTaskFlagFor(userId);
+
+    expect((await deleteTask(id)).status).toBe(403);
+    expect((await listTasks()).status).toBe(403);
+
+    turnOnTaskFlagFor(userId);
+    expect(await taskSettingNow()).toEqual({ kind: "Enabled" });
+    expect((await tasksNow()).map(({ title }) => title)).toEqual(["README の更新"]);
+  });
+
+  test("オフなら、ToDo の設定が有効で未完了のタスクがあっても、記入を書くときに判断モデルを呼ばない", async () => {
+    await startSession();
+    await enableTasks();
+    await newTask("ログイン画面のバグ修正");
+    const calls = await replaceJudge(() => 0.99);
+    turnOffTaskFlagFor(userId);
+
+    const res = await writeEntry("ログイン画面のバグ修正が完了した");
+    await completionsFinished();
+
+    expect(res.status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(await sqlOf((sql) => sql.exec("SELECT * FROM task_decision_runs").toArray())).toEqual(
+      [],
+    );
+    turnOnTaskFlagFor(userId);
+    expect((await tasksNow())[0]?.kind).toBe("Open");
+  });
+
+  test("評価できなければオフとして動く。ToDo の設定は無効と見え、タスクの API は断る", async () => {
+    await enableTasks();
+    await newTask("README の更新");
+    breakTaskFlag();
+
+    expect(await tasksFeatureNow()).toBe(false);
+    expect(await taskSettingNow()).toEqual({ kind: "Disabled" });
+    expect((await listTasks()).status).toBe(403);
+    expect((await enableTasks()).status).toBe(403);
   });
 });
 

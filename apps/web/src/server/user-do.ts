@@ -18,6 +18,7 @@ import {
 import { recordTimeAfter } from "../domain/record-time.ts";
 import { SessionId, type SessionSnapshot } from "../domain/session.ts";
 import { SyncMessage } from "../domain/sync-message.ts";
+import type { TaskFlag } from "../domain/task-flag.ts";
 import type { TaskSetting } from "../domain/task-setting.ts";
 import type { JudgeCompletedTasks } from "../domain/task-decision.ts";
 import type { DeletedTask, Task, TaskList } from "../domain/task.ts";
@@ -169,16 +170,20 @@ export class UserDO extends DurableObject<Env> {
   // 記入の本文は `Sensitive` に包まれていて RPC で送れない（関数を含む）ため、
   // DO の中で応答の JSON にできる形（`toJson`）にしてから返す（ADR 0010）
 
-  /** `POST /api/journal-entries`。`raw` はリクエストの本文で、検証はワークフローが行う */
+  /**
+   * `POST /api/journal-entries`。`raw` はリクエストの本文で、検証はワークフローが行う。
+   * `taskFlag` はユーザーの ToDo の機能フラグで、Worker が評価して渡す。オフなら判断モデルを呼ばない（ADR 0038）
+   */
   async writeJournalEntry(
     raw: unknown,
+    taskFlag: TaskFlag,
   ): Promise<Result.Result<JournalEntryJson, WriteJournalEntryError>> {
     const result = await this.#execute((now) =>
       writeJournalEntryCommand({ ...this.#sessions, ...this.#journal })(raw, now),
     );
     if (Result.isSuccess(result)) {
       // 記入の応答は判断モデルを待たせない。完了にできたタスクは、あとから同期メッセージで届く（ADR 0026）
-      this.ctx.waitUntil(this.#completeTasksFromJournal(result.value));
+      this.ctx.waitUntil(this.#completeTasksFromJournal(result.value, taskFlag));
     }
     return Result.pipe(result, Result.map(JournalEntry.toJson));
   }
@@ -201,19 +206,20 @@ export class UserDO extends DurableObject<Env> {
     return this.#execute((now) => deleteJournalEntryCommand(this.#journal)(rawId, now));
   }
 
-  /** `GET /api/settings/tasks` */
-  async getTaskSetting(): Promise<Result.Result<TaskSetting, never>> {
-    return this.#run(() => getTaskSetting(this.#tasks)());
+  /** `GET /api/settings/tasks`。`taskFlag` がオフなら無効を返す（ADR 0038） */
+  async getTaskSetting(taskFlag: TaskFlag): Promise<Result.Result<TaskSetting, never>> {
+    return this.#run(() => getTaskSetting(this.#tasks)(taskFlag));
   }
 
   /**
    * `PUT /api/settings/tasks`。`raw` はリクエストの本文で、検証はワークフローが行う。
-   * 変えたら、新しい設定を全接続へ送る（ADR 0027）
+   * 変えたら、新しい設定を全接続へ送る（ADR 0027）。`taskFlag` がオフなら有効にはできない（ADR 0038）
    */
   async changeTaskSetting(
     raw: unknown,
+    taskFlag: TaskFlag,
   ): Promise<Result.Result<TaskSetting, ChangeTaskSettingError>> {
-    return this.#execute(() => changeTaskSettingCommand(this.#tasks)(raw));
+    return this.#execute(() => changeTaskSettingCommand(this.#tasks)(raw, taskFlag));
   }
 
   /** `GET /api/tasks` */
@@ -432,10 +438,10 @@ export class UserDO extends DurableObject<Env> {
    * 判断モデルの呼び出しは非同期でトランザクションに入れられないので、同期的な「用意」と「記録」で挟む。
    * ログに記入の本文は出さない（PII）。
    */
-  async #completeTasksFromJournal(entry: JournalEntry): Promise<void> {
+  async #completeTasksFromJournal(entry: JournalEntry, taskFlag: TaskFlag): Promise<void> {
     try {
       const prepared = await this.#run((now) =>
-        prepareCompletionFromJournal(this.#tasks)(entry, now),
+        prepareCompletionFromJournal(this.#tasks)(entry, taskFlag, now),
       );
       if (Result.isFailure(prepared)) {
         console.info("ジャーナルからの完了を見送った", { reason: prepared.error.kind });
