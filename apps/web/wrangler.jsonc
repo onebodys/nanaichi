@@ -44,6 +44,12 @@
       "namespace_id": "1002",
       "simple": { "limit": 10, "period": 60 },
     },
+    // Web のログインの開始・コールバックと MCP の動的クライアント登録を、接続元の IP ごとに 60 秒で 20 回までにする（ADR 0038）
+    {
+      "name": "SIGN_IN_RATE_LIMITER",
+      "namespace_id": "1003",
+      "simple": { "limit": 20, "period": 60 },
+    },
   ],
   // 判断モデル（Workers AI の clef-flash、ADR 0026）。AI バインディングはローカルでも本物の Workers AI に
   // つながる（ローカルの代用品がない）ので、開発サーバーとテストでは vite.config.ts / vitest.workers.config.ts が

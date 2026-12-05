@@ -79,6 +79,43 @@ Apple のログインを出すなら、7章の4つ（`APPLE_*`）もまとめて
 pnpm cf d1 migrations apply nanaichi --remote
 ```
 
+### 支出の上限と通知（オーナー、ADR 0038）
+
+費用が想定外に膨らんだら気づけるよう、Cloudflare の Spend Management で上限を付ける。**上限に達しても止めず、通知だけにする**。
+
+| 対象                                                                | 月の上限 | 通知        |
+| ------------------------------------------------------------------- | -------- | ----------- |
+| Workers（リクエストと CPU 時間のうち、含まれる分を超えた分）        | $5       | 80% と 100% |
+| Durable Objects（リクエストと実行時間のうち、含まれる分を超えた分） | $5       | 80% と 100% |
+
+通知の 80% と 100% は Spend Management が決めている割合で、変えられない。
+
+設定は `cf` CLI（Cloudflare の CLI。wrangler とは別のログイン）で行う。止めずに通知だけにする設定（`--action notification`）は CLI か API でしか作れない。ダッシュボード（**Billing** → **Spend Management** → **Workers** / **Durable Objects** の行の **Edit the spending limit**）で作るのは、上限で止める設定（`usage_block`）なので使わない。
+
+```bash
+npm install --global cf
+cf auth login
+
+# --action notification が「止めずに通知だけ」。usage_block にすると、上限で Worker が止まる
+cf billing spend-policies create --name 'Workers $5 notification' --product-id workers \
+  --enabled true --threshold-cents 500 --action notification --notification-email <オーナーのメールアドレス>
+cf billing spend-policies create --name 'Durable Objects $5 notification' --product-id durable_objects \
+  --enabled true --threshold-cents 500 --action notification --notification-email <オーナーのメールアドレス>
+
+# 作ったものを確かめる。action が notification の2つがあればよい
+cf billing spend-policies list
+```
+
+`list` に止める設定（action が `usage_block` のもの）が残っていれば、通知の設定があってもその金額で止まる。通知の設定が2つとも `list` に出ているのを確かめてから、止める設定を残すかを決める。消すときは `cf billing spend-policies delete <POLICY_ID> --if-match <VERSION>`（`<VERSION>` は `list` で見えるそのポリシーの版）。
+
+上限に含まれないもの:
+
+- **Workers AI**（判断モデル、ADR 0026）。Spend Management の対象外。1日 10,000 ニューロンまでは料金に含まれ、超えた分は使った分だけ課金される。製品ごとの使用量の通知（**Notifications** → **Billable Usage**）は Workers AI を選べず、Professional 以上のプランが要る。アカウント全体の使用量に応じた費用で見る予算の通知（**Manage Account** → **Billing** → **Billable Usage** → **Create budget alert**）で、その月の使用量に応じた費用の合計が $10 を超えたらメールが届くようにする。Workers Paid の月額のような使用量によらない料金は数えないので、請求額が $10 を超えても届かないことがある。Workers AI が予算の通知に入るかは、ドキュメントに書かれていない。予算の通知も止めずに知らせるだけ
+- **保存しているデータ**（D1、Durable Objects の SQLite）。Durable Objects の上限にも入らない
+- **Workers Paid の月額**（$5）。上限はこの月額の外で数える
+
+上限と通知は請求額の上限を保証しない。正しい金額は請求書で見る。
+
 ## 3. ローカル開発
 
 ```bash
