@@ -96,21 +96,17 @@ pnpm cf d1 migrations apply nanaichi --remote
 npm install --global cf
 cf auth login
 
-# 先に、止める設定（action が usage_block のもの）がないかを見る。通知の設定は止める設定と並んで作れるが、
-# 止める設定が有効なまま残っていると、通知があってもその金額で止まる
-cf billing spend-policies list
-# 止める設定があれば消す。<VERSION> は list で見えるそのポリシーの版
-cf billing spend-policies delete <POLICY_ID> --if-match <VERSION>
-
 # --action notification が「止めずに通知だけ」。usage_block にすると、上限で Worker が止まる
 cf billing spend-policies create --name 'Workers $5 notification' --product-id workers \
   --enabled true --threshold-cents 500 --action notification --notification-email <オーナーのメールアドレス>
 cf billing spend-policies create --name 'Durable Objects $5 notification' --product-id durable_objects \
   --enabled true --threshold-cents 500 --action notification --notification-email <オーナーのメールアドレス>
 
-# 作ったものを確かめる。action が notification の2つだけがあればよい
+# 作ったものを確かめる。action が notification の2つがあればよい
 cf billing spend-policies list
 ```
+
+`list` に止める設定（action が `usage_block` のもの）が残っていれば、通知の設定があってもその金額で止まる。通知の設定が2つとも `list` に出ているのを確かめてから、止める設定を残すかを決める。消すときは `cf billing spend-policies delete <POLICY_ID> --if-match <VERSION>`（`<VERSION>` は `list` で見えるそのポリシーの版）。
 
 上限に含まれないもの:
 
