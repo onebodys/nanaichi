@@ -3,6 +3,7 @@ import {
   createExecutionContext,
   reset,
   runInDurableObject,
+  waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import * as v from "valibot";
@@ -162,11 +163,29 @@ export const limitRequestsTo = (limit: number): void => {
   rateLimit.limit = limit;
 };
 
+/** アプリへのリクエストに渡した ExecutionContext。応答のあとに Worker が続ける仕事（`waitUntil`）を待つのに使う */
+const executionContexts: Array<ExecutionContext> = [];
+
+const executionContext = (): ExecutionContext => {
+  const ctx = createExecutionContext();
+  executionContexts.push(ctx);
+  return ctx;
+};
+
+/**
+ * それまでのリクエストで、Worker が応答のあとに続けている仕事（`waitUntil`）がすべて終わるのを待つ。
+ * 記入を書いたあとのジャーナルからの完了を UserDO に頼むのは、この仕事（journal-routes.ts、ADR 0038）
+ */
+export const backgroundWorkFinished = async (): Promise<void> => {
+  await Promise.all(executionContexts.splice(0).map((ctx) => waitOnExecutionContext(ctx)));
+};
+
 /**
  * D1 と UserDO の中身を消し、レート制限の上限と数と、ToDo の機能フラグを戻す。
- * テスト同士でユーザーやセッションが混ざらないよう `afterEach` で呼ぶ
+ * テスト同士でユーザーやセッションが混ざらないよう `afterEach` で呼ぶ。応答のあとの仕事が残っていれば、終わるのを待ってから消す
  */
-export const resetStorage = (): Promise<void> => {
+export const resetStorage = async (): Promise<void> => {
+  await backgroundWorkFinished();
   rateLimit.limit = Number.POSITIVE_INFINITY;
   rateLimit.counts.clear();
   taskFlags.onFor.clear();
@@ -180,9 +199,7 @@ export const resetStorage = (): Promise<void> => {
  * レート制限を偽物にした `testEnv` で呼ぶので、Worker の default export（index.ts）ではなく `app` を直接呼ぶ
  */
 export const request = (path: string, init?: RequestInit, origin = ORIGIN): Promise<Response> =>
-  Promise.resolve(
-    app.fetch(new Request(`${origin}${path}`, init), testEnv, createExecutionContext()),
-  );
+  Promise.resolve(app.fetch(new Request(`${origin}${path}`, init), testEnv, executionContext()));
 
 /**
  * `bindings` を足した環境でアプリにリクエストする。Apple のログインの secret（`APPLE_*`）を足して、
@@ -195,7 +212,7 @@ export const requestWith =
       app.fetch(
         new Request(`${ORIGIN}${path}`, init),
         { ...testEnv, ...bindings },
-        createExecutionContext(),
+        executionContext(),
       ),
     );
 

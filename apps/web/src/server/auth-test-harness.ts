@@ -118,6 +118,8 @@ export const startAuthHarness = async (
       modules: true,
       script: "export default {}",
       d1Databases: ["DB"],
+      // ToDo の機能フラグ（ADR 0038）。空のローカルのフラグストアで、いつもオフ（既定値）を返す
+      flagship: { FLAGS: { app_id: "FLAGS" } },
     }),
   );
   // D1 などの呼び出しは、miniflare が起動の途中で受け取った dispatchFetch を通る。
@@ -145,6 +147,7 @@ export const startAuthHarness = async (
 
   const env = {
     DB: db,
+    FLAGS: await miniflare.getFlagshipBinding("FLAGS"),
     BETTER_AUTH_SECRET: SECRET,
     GOOGLE_CLIENT_ID: "test-google-client-id",
     GOOGLE_CLIENT_SECRET: "test-google-client-secret",

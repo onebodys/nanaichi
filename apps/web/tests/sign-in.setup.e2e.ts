@@ -74,3 +74,17 @@ test.setup(
     await session.save("screenshotTaker");
   },
 );
+
+/**
+ * ToDo の機能フラグのテスト（tests/task-flag.e2e.ts）用のログイン済みの状態。フラグと ToDo の設定を変えるので、
+ * ほかのテストと混ざらないよう別のユーザーにする
+ */
+test.setup(
+  "ToDo の機能フラグのテスト用のログイン済みの状態を用意する",
+  { sessions: ["taskFlagWatcher"] },
+  async ({ app, browser, session }) => {
+    await app.open("/api/test/sign-in?email=e2e-task-flag%40example.com");
+    await expect(browser).toHaveURL("/");
+    await session.save("taskFlagWatcher");
+  },
+);

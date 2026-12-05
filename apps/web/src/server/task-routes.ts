@@ -10,7 +10,8 @@ import { requireTaskFlag, taskFlagOf } from "./task-flag.ts";
  * ToDo の機能フラグ（ADR 0038）がオフの人には、ToDo の設定を無効と見せ、タスクの API は断る。
  */
 export const taskRoutes = new Hono<AppEnv>()
-  // ToDo を使うかどうかはアカウントの設定で、サーバーが判断モデルを呼ぶかの判断に使う（ADR 0027）
+  // ToDo を使うかどうかはアカウントの設定で、サーバーが判断モデルを呼ぶかの判断に使う（ADR 0027）。
+  // ToDo の機能フラグがオフの人に何を返すかも、ワークフローが決める（オフなら記録を読まずに無効を返す、ADR 0038）
   .get("/settings/tasks", async (c) =>
     respond(c, await userDOOf(c).getTaskSetting(await taskFlagOf(c))),
   )

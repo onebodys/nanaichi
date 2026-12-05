@@ -27,6 +27,7 @@ import {
 } from "../domain/task.ts";
 import { evaluateTaskFlag } from "./task-flag.ts";
 import {
+  backgroundWorkFinished,
   breakTaskFlag,
   eventually,
   listenSync,
@@ -150,12 +151,13 @@ const replaceJudgeWith = (judge: JudgeCompletedTasks) =>
 /**
  * 判断モデルを差し替えてから書いた `written` 件の記入について、UserDO が始めたジャーナルからの完了が
  * すべて終わるのを待つ。判断モデルを呼ばないこと・呼び直さないことを確かめるときも、時間を区切って待たずに
- * この出来事を待つ（Issue #132）
+ * この出来事を待つ（Issue #132）。完了は、Worker が記入の応答のあとで UserDO に頼むので、先にその仕事を待つ
  */
 const completionsFinished = async (written = 1) => {
   if (startedWork === undefined) {
     throw new Error("先に replaceJudge で判断モデルを差し替える");
   }
+  await backgroundWorkFinished();
   const works = startedWork.mock.calls.map(([work]) => work);
   // 見張れていない仕事があると、それを待たずに通ってしまうので、書いた記入の数だけ始まったことも確かめる
   expect(works).toHaveLength(written);
@@ -410,12 +412,17 @@ describe("ToDo の機能フラグ", () => {
   });
 
   test("評価は要求ごとに1回で、ユーザーの ID だけを渡し、メールアドレスは渡さない", async () => {
+    await startSession();
+    const id = await newTask("README の更新");
     await request("/api/me", { headers });
     await getTaskSetting();
+    await enableTasks();
     await listTasks();
-    await createTask("README の更新");
+    await renameTask(id, "README を更新する");
+    await writeEntry("README を更新した");
+    await backgroundWorkFinished();
 
-    expect(taskFlagContexts()).toEqual([{ userId }, { userId }, { userId }, { userId }]);
+    expect(taskFlagContexts()).toEqual(Array.from({ length: 7 }, () => ({ userId })));
   });
 
   test("オフなら、有効にしてある ToDo の設定も無効と見える", async () => {
@@ -484,7 +491,7 @@ describe("ToDo の機能フラグ", () => {
     expect((await tasksNow()).map(({ title }) => title)).toEqual(["README の更新"]);
   });
 
-  test("オフなら、ToDo の設定が有効で未完了のタスクがあっても、記入を書くときに判断モデルを呼ばない", async () => {
+  test("オフなら、ToDo の設定が有効で未完了のタスクがあっても、記入を書いたあとに UserDO にジャーナルからの完了を頼まず、判断モデルを呼ばない", async () => {
     await startSession();
     await enableTasks();
     await newTask("ログイン画面のバグ修正");
@@ -492,9 +499,10 @@ describe("ToDo の機能フラグ", () => {
     turnOffTaskFlagFor(userId);
 
     const res = await writeEntry("ログイン画面のバグ修正が完了した");
-    await completionsFinished();
+    await backgroundWorkFinished();
 
     expect(res.status).toBe(200);
+    expect(startedWork?.mock.calls).toEqual([]);
     expect(calls).toEqual([]);
     expect(await sqlOf((sql) => sql.exec("SELECT * FROM task_decision_runs").toArray())).toEqual(
       [],
@@ -503,15 +511,21 @@ describe("ToDo の機能フラグ", () => {
     expect((await tasksNow())[0]?.kind).toBe("Open");
   });
 
-  test("評価できなければオフとして動く。ToDo の設定は無効と見え、タスクの API は断る", async () => {
+  test("評価できなければオフとして動く。ToDo の設定は無効と見え、タスクの API は断り、記入は書けて判断モデルは呼ばない", async () => {
+    await startSession();
     await enableTasks();
     await newTask("README の更新");
+    const calls = await replaceJudge(() => 0.99);
     breakTaskFlag();
 
     expect(await tasksFeatureNow()).toBe(false);
     expect(await taskSettingNow()).toEqual({ kind: "Disabled" });
     expect((await listTasks()).status).toBe(403);
     expect((await enableTasks()).status).toBe(403);
+    expect((await writeEntry("README を更新した")).status).toBe(200);
+    await backgroundWorkFinished();
+    expect(startedWork?.mock.calls).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });
 

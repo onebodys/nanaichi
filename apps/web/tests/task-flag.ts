@@ -5,7 +5,12 @@ import type { Browser } from "@e2e-dev/web";
 type FlagshipApp = Readonly<{ id: string; bindings: ReadonlyArray<string> }>;
 type FlagshipFlag = Readonly<{
   key: string;
-  rules: ReadonlyArray<Readonly<{ conditions: ReadonlyArray<Readonly<{ value?: unknown }>> }>>;
+  rules: ReadonlyArray<
+    Readonly<{
+      serve_variation?: unknown;
+      conditions: ReadonlyArray<Readonly<{ attribute?: unknown; value?: unknown }>>;
+    }>
+  >;
 }>;
 
 /**
@@ -41,14 +46,17 @@ export const setTaskFlag = (browser: Browser, on: boolean): Promise<null> =>
       (result) => (Array.isArray(result) ? result : []),
     );
     const current = flags.find((flag) => flag.key === "tasks");
+    // オンにしている人の ID。`on` を出すルールの `userId` の条件から読む。`in` は ID の配列、
+    // Local Explorer で作った `equals` は ID の文字列
     const others = (current?.rules ?? [])
+      .filter((rule) => rule.serve_variation === "on")
       .flatMap((rule) => rule.conditions)
-      // `in` は ID の配列、Local Explorer で作った `equals` は ID の文字列
+      .filter((condition) => condition.attribute === "userId")
       .flatMap((condition) =>
         Array.isArray(condition.value) ? condition.value : [condition.value],
       )
       .filter((id): id is string => typeof id === "string" && id !== me.user.id);
-    const ids = turnOn ? [...others, me.user.id] : others;
+    const ids = [...new Set(turnOn ? [...others, me.user.id] : others)];
     const rules =
       ids.length === 0
         ? []
@@ -67,7 +75,11 @@ export const setTaskFlag = (browser: Browser, on: boolean): Promise<null> =>
           variations: { on: true, off: false },
           rules,
         })
-      : // Local Explorer で無効にしてあっても、ルールが効くように有効に戻す
-        send(`${api}/${appId}/flags/tasks`, "PATCH", { enabled: true, rules }));
+      : // Local Explorer で無効にしたり既定を on にしたりしてあっても、ルールだけで決まるように戻す
+        send(`${api}/${appId}/flags/tasks`, "PATCH", {
+          enabled: true,
+          default_variation: "off",
+          rules,
+        }));
     return null;
   }, on);

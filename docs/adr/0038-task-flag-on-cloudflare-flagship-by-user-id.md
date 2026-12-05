@@ -11,7 +11,7 @@
   - `GET /api/settings/tasks` は、記録した設定を読まずに `{ "kind": "Disabled" }` を返す。前の版のアプリにも「オフ」と見える。
   - `PUT /api/settings/tasks` で有効にしようとすると、403 の `TASK_FLAG_OFF` で断る。無効にする変更は 200 で無効を返し、記録した設定は変えず、同期メッセージも送らない。
   - タスクの API（`/api/tasks`、`/api/tasks/*`）は、UserDO を呼ぶ前に 403 の `TASK_FLAG_OFF` で断る（`requireTaskFlag`）。
-  - 記入を書いたあとの判断は、Worker がフラグを評価して UserDO に渡し、`prepareCompletionFromJournal` が最初に確かめる。オフなら何も読まず、判断モデルを呼ばない（`TaskFlagOff`）。UserDO の中だけで閉じないのは、UserDO（Durable Object）の要求にはユーザーの ID 以外の文脈がなく、評価の結果を Worker から渡すほうが、どの入口から来ても同じ判断になるため。
+  - 記入を書く（`POST /api/journal-entries`）ときは、フラグを待たずに書いて応答する。応答と書いた時刻（ADR 0010）が Flagship の遅れを受けないようにするため。Worker は応答のあとで（`waitUntil`）フラグを評価し、オンの人の記入だけ、UserDO にジャーナルからの完了を頼む（`completeTasksFromJournal`。UserDO は記入を ID で読み直して判断する）。オフの人の記入では UserDO を呼ばず、判断モデルも呼ばない。ログインを開放するとほとんどの人がオフになるので、記入ごとに UserDO の処理を増やさない。UserDO の中で評価しないのは、フラグの評価を Worker の1か所（`server/task-flag.ts`）にまとめるため。
   - 同期（`/api/ws`）でタスクの同期メッセージが届くのは、タスクの API か判断で記録を変えたときだけで、オフの人はどちらも通らない。MCP サーバーにタスクを読み書きするツールはない（ADR 0023）。
 - **フラグがオフの人のデータは消さない**。ToDo の設定とタスクは残し、隠して断るだけにする。あとでオンにすると元のまま出る。
 - **`GET /api/me` に `features: { tasks: boolean }` を足す**。前の版のアプリは知らない欄を読み飛ばす（Swift の `MeBody` も読まない欄は無視する）。
@@ -49,7 +49,7 @@ Flagship は 2026-05-26 から public beta（https://developers.cloudflare.com/c
      --rule "serve=on; when=userId in [<ユーザー ID>]"
    ```
 
-   人を足すときと外すときは、ルールの条件を書き換える（`pnpm cf flagship flags rules update <APP_ID> tasks --priority 1 --when "userId in [<ID>,<ID>]"`）。ダッシュボード（Compute > Flagship）でもできる。
+   人を足すときと外すときは、ルールの条件を書き換える（`pnpm cf flagship flags rules update <APP_ID> tasks --priority 1 --when "userId in [<ID>,<ID>]"`）。最後の1人を外すときは、空の一覧にはせずルールを消す（`pnpm cf flagship flags rules delete <APP_ID> tasks --priority 1`）。また入れるときは、ルールを足し直す（`pnpm cf flagship flags update <APP_ID> tasks --add-rule "serve=on; when=userId in [<ユーザー ID>]"`）。ダッシュボード（Compute > Flagship）でもできる。
 
 4. 当たっていることを確かめる。
 
@@ -66,7 +66,8 @@ CI のデプロイ（`wrangler deploy`、SETUP.md の API トークン）に Fla
 
 ## Consequences
 
-- タスクの API と ToDo の設定と記入の書き込みは、要求ごとに Flagship を1回評価する。
+- タスクの API と ToDo の設定と `/api/me` は、要求ごとに Flagship を1回評価する。記入の書き込みは、応答のあとに1回評価する。
+- Web は、ホームをフラグを待たずに出し、`/api/me` を読み終えてから ToDo を出す（5 秒以内に答えなければオフ）。フラグがオンの人には、読み込みの直後に ToDo が現れる。
 - 評価に失敗したり時間がかかったりすると、フラグがオンの人にもその要求の間は ToDo が出ない（オフとして動く）。記録は変わらない。
 - 前の版のアプリ（Mac と、開いたままの Web のタブ）は、フラグがオフの人には ToDo の設定を無効と見せ、有効にしようとするとエラーを出す。タスクの API は 403 で断られる。
 - API のエラーの種類に `TASK_FLAG_OFF`（403）が増える（TS の `API_ERROR_CODES`、Swift の `ApiErrorCode`）。
@@ -77,4 +78,5 @@ CI のデプロイ（`wrangler deploy`、SETUP.md の API トークン）に Fla
 - 許可するユーザーの ID を secret や D1 の表に置く: 切り替えるたびに secret を入れ直すか、表を書き換える手段を作ることになる。割合での段階的な公開もあとから足せない。
 - メールアドレスで当てる（許可リストと同じ形）: メールアドレスは PII で、Flagship に渡したくない。
 - 画面で隠すだけにする: 前の版のアプリや API を直接呼べば使え、判断モデルの費用も止まらない。
-- UserDO の中でフラグを評価する: UserDO は要求ごとのユーザーの文脈を持たず、ルートで評価した結果と食い違わないよう、Worker で1回評価して渡す。
+- UserDO の中でフラグを評価する: フラグの評価が Worker と UserDO の2か所に分かれる。Worker で評価し、オンのときだけ UserDO に頼めば足りる。
+- 記入を書く前にフラグを評価して UserDO に渡す: 記入の応答と書いた時刻が Flagship の遅れを待ち、オフの人の記入でも UserDO が判断の用意をし直していた。

@@ -317,6 +317,32 @@ const headersFor = async (
   }
 };
 
+const casesOf = (signedIn: boolean, requests: ReadonlyArray<Example>) =>
+  requests.flatMap((example) =>
+    credentialsOf(signedIn, example).map((credential) => ({ example, credential })),
+  );
+
+/**
+ * 例が前提にする記録を今の版の API で用意し、例の送り方どおりの認証で送る。
+ * `beforeSend` は用意を終えてから送る前に呼ぶ（ToDo の機能フラグをオフにするなど）
+ */
+const sendExample = async (
+  endpoint: string,
+  example: Example,
+  credential: Credential,
+  beforeSend: () => void = () => undefined,
+): Promise<Readonly<{ res: Response; body: unknown }>> => {
+  const [method = ""] = endpoint.split(" ");
+  const prepare = preparations[endpoint] ?? (async (unchanged: Example) => unchanged);
+  const { path, body } = await prepare(example);
+  const headers = await headersFor(credential, example);
+  beforeSend();
+  const res = await send(method, path, { headers, body });
+  res.webSocket?.accept();
+  res.webSocket?.close();
+  return { res, body };
+};
+
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   passTo(0);
@@ -349,21 +375,10 @@ describe("前の版のアプリのリクエストの例", () => {
   );
 
   describe.each(files)("$file", ({ endpoint, signedIn, requests }) => {
-    const [method = ""] = endpoint.split(" ");
-    const cases = requests.flatMap((example) =>
-      credentialsOf(signedIn, example).map((credential) => ({ example, credential })),
-    );
-
-    test.each(cases)(
+    test.each(casesOf(signedIn, requests))(
       "$example.name（$credential）は断られない",
       async ({ example, credential }) => {
-        const prepare = preparations[endpoint] ?? (async (unchanged: Example) => unchanged);
-        const { path, body } = await prepare(example);
-        const headers = await headersFor(credential, example);
-
-        const res = await send(method, path, { headers, body });
-        res.webSocket?.accept();
-        res.webSocket?.close();
+        const { res } = await sendExample(endpoint, example, credential);
 
         expect(res.status, `${res.status} ${await res.text()}`).toBeLessThan(400);
       },
@@ -374,33 +389,41 @@ describe("前の版のアプリのリクエストの例", () => {
 /** ToDo の機能フラグに関わる例のファイル。オフの人への答えを、エンドポイントごとに決める */
 const TASK_SETTING_FILES = ["settings-tasks.get.json", "settings-tasks.put.json"];
 const isTaskApiFile = (file: string) => file.startsWith("tasks");
+const isTaskFile = (file: string) => TASK_SETTING_FILES.includes(file) || isTaskApiFile(file);
 const TaskSettingBodySchema = v.object({ kind: v.picklist(["Enabled", "Disabled"]) });
+
+describe("ToDo の機能フラグがオフの人に、前の版のアプリが送る ToDo 以外の例", () => {
+  describe.each(files.filter(({ file }) => !isTaskFile(file)))(
+    "$file",
+    ({ endpoint, signedIn, requests }) => {
+      test.each(casesOf(signedIn, requests))(
+        "$example.name（$credential）は断られない",
+        async ({ example, credential }) => {
+          const { res } = await sendExample(endpoint, example, credential, () =>
+            turnOffTaskFlagFor(userId),
+          );
+
+          expect(res.status, `${res.status} ${await res.text()}`).toBeLessThan(400);
+        },
+      );
+    },
+  );
+});
 
 describe("ToDo の機能フラグがオフの人に、前の版のアプリが送る ToDo の例", () => {
   const cases = files
-    .filter(({ file }) => TASK_SETTING_FILES.includes(file) || isTaskApiFile(file))
+    .filter(({ file }) => isTaskFile(file))
     .flatMap(({ file, endpoint, signedIn, requests }) =>
-      requests.flatMap((example) =>
-        credentialsOf(signedIn, example).map((credential) => ({
-          file,
-          endpoint,
-          example,
-          credential,
-        })),
-      ),
+      casesOf(signedIn, requests).map((c) => ({ file, endpoint, ...c })),
     );
 
   test.each(cases)(
     "$file の $example.name（$credential）は、ToDo を無効と見せるか 403 で断る",
     async ({ file, endpoint, example, credential }) => {
-      const [method = ""] = endpoint.split(" ");
-      const prepare = preparations[endpoint] ?? (async (unchanged: Example) => unchanged);
-      const { path, body } = await prepare(example);
-      const headers = await headersFor(credential, example);
       // 用意（タスクを作るなど）はフラグがオンのうちに済ませ、オフにしてから例を送る
-      turnOffTaskFlagFor(userId);
-
-      const res = await send(method, path, { headers, body });
+      const { res, body } = await sendExample(endpoint, example, credential, () =>
+        turnOffTaskFlagFor(userId),
+      );
 
       const setting = v.safeParse(TaskSettingBodySchema, body);
       const enabling = setting.success && setting.output.kind === "Enabled";
