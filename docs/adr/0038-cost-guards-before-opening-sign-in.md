@@ -25,22 +25,23 @@
 
 - **数えるのは、誰でも呼べて1回ごとに D1 に書く経路**。Web のログインの開始（`/api/auth/sign-in/*`。OAuth の state を書く）、コールバック（`/api/auth/callback/*`。ユーザーとセッションを書く）、MCP の OAuth の動的クライアント登録（`/api/auth/oauth2/register`。`@better-auth/oauth-provider` の `registerOAuthClient`。クライアントを書く）。3つを同じキーで合わせて数える。
 - **数えないのは、ログイン後に何度も呼ぶ経路と `/.well-known/*`**。画面は `get-session` を開くたびに呼び、MCP クライアントは `/.well-known/*` をつなぐたびに読む。これらを数えると、同じ IP の人（家庭や会社の NAT の向こう）の普段の操作で当たる。ログイン後の `/api/*` は ADR 0018 のユーザーごとの制限で守る。
-- **60 秒 20 回の根拠**。Web のログイン1回は開始とコールバックの 2 回（Apple はフォームの POST を同じ URL の GET にリダイレクトし直すので 3 回）。ネイティブアプリのログイン（ADR 0029）も、Google や Apple から戻るところで Better Auth のコールバックを通るので、ここでも数える。同じ IP から 1 分に数人がログインしても当たらず、D1 への書き込みを繰り返す自動のリクエストは 1 分に 20 回で頭打ちにできる。
+- **60 秒 20 回の根拠**。Web のログイン1回は開始とコールバックの 2 回（Apple はフォームの POST を同じ URL の GET にリダイレクトし直すので 3 回）。ネイティブアプリのログイン（ADR 0029）も、Google や Apple から戻るところで Better Auth のコールバックを通るので、ここでも数える。同じ IP から 1 分に数人がログインしても当たらず、D1 への書き込みを繰り返す自動のリクエストは、Cloudflare の拠点ごとに 1 分 20 回で頭打ちにできる。
 - ネイティブアプリのログインの入口（`/api/native-auth/*`、`NATIVE_AUTH_RATE_LIMITER`、60 秒 10 回）は変えない。
 
 ## 支出は、Workers と Durable Objects に月 $5 ずつの上限を付け、止めずに通知だけにする
 
-Cloudflare の Spend Management（2026-11-13 から）で、Workers と Durable Objects にそれぞれ月 $5 の上限を付け、`notification`（止めずにメールで知らせる）にする。通知は Spend Management が決めている 80% と 100% で届く。設定はオーナーがダッシュボードの外で行い、手順は `docs/SETUP.md` に書く。
+Cloudflare の Spend Management（2026-11-13 から）で、Workers と Durable Objects にそれぞれ月 $5 の上限を付け、`notification`（止めずにメールで知らせる）にする。通知は Spend Management が決めている 80% と 100% で届く。止めずに通知だけにする設定は CLI か API でしか作れない（ダッシュボードで作れるのは止める設定だけ）。設定はオーナーが CLI で行い、手順は `docs/SETUP.md` に書く。
 
 - **止めない**。上限で止めると、ログインした人のタイマーと記入がすべて止まる。最初の公開は無料で、まずは膨らんだことに気づければよい。暴走はレート制限で頭打ちにしてあるので、通知を受けてから原因を直す時間はある。
-- **Workers AI は Spend Management の対象外**。アカウント全体の請求額で見る予算の通知（Billing の budget alert）で見る。製品ごとの使用量の通知は Workers AI を選べない。
+- **Workers AI は Spend Management の対象外**。アカウント全体の使用量に応じた費用で見る予算の通知（Billing の budget alert）で見る。製品ごとの使用量の通知は Workers AI を選べない。予算の通知に Workers AI が入るかは、ドキュメントに書かれていない。
 
 ## Consequences
 
 - 記入の多い使い方（Watch の録音をまとめて送るなど）で、記入以外のリクエストも同じ 10 秒のうちに当たりやすくなる。人の操作で当たったら、上限を上げるより先に、まとめて送る側を見直す。
+- Rate Limiting の binding は Cloudflare の拠点ごとに数える（ADR 0018 と同じ）。同じ IP のリクエストが 60 秒のうちに2つの拠点へ届けば、合わせて 40 回まで通りうる。記入の重みも拠点ごとに効く。どちらも正確な会計ではなく、頭打ちにするための仕組みと割り切る。
 - ログイン前の入口の制限は IP で数えるので、同じ IP の向こうの別の人を巻き込む。上限を緩めにしたのはそのため。IP を変えながらの大量のリクエストは止まらない。必要になったら WAF のルールを足す（今回はやらない）。
 - 上限に達しても止めないので、通知を見落とせば費用は増え続ける。上限は請求額の上限を保証しない。
-- Workers AI の費用は、アカウント全体の請求額でしか見られない。判断モデルを呼ぶ回数は、記入の重みで頭打ちにしている。
+- Workers AI の費用は、製品ごとの金額では見られない。判断モデルを呼ぶ回数は、記入の重みで頭打ちにしている。
 - Node のテスト（`auth-test-harness.ts`）は新しい binding も常に通す偽物を渡し、制限は Workers のテスト（`rate-limit.workers.test.ts`）で確かめる。Workers のテストの偽物は、本物と同じく `delta` を足して数える（`workers-test-harness.ts`）。
 
 ## Considered Options

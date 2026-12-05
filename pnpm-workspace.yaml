@@ -12,7 +12,7 @@ savePrefix: ""
 
 catalog:
   "@base-ui/react": 1.9.0
-  "@cloudflare/vite-plugin": 1.66.0
+  "@cloudflare/vite-plugin": 1.69.1
   "@cloudflare/vitest-plugin": 1.4.10
   "@e2e-dev/mobile": 0.12.5
   "@e2e-dev/web": 0.15.3
